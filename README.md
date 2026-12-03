@@ -42,7 +42,7 @@ Installation instructions will be provided for each supported operating system a
 **Build from source (Recommended):**
 
 ```sh
-git https://github.com/gabk9/attack-shark-x11-cross-platform.git
+git clone https://github.com/gabk9/attack-shark-x11-cross-platform.git
 cd attack-shark-x11-cross-platform
 cmake -S . -B build
 cmake --build build
