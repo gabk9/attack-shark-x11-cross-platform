@@ -126,8 +126,15 @@ atsx11::~atsx11()
 void atsx11::setDebugStatus(const QString &message, const QString &devicePath)
 {
     ui->lbl_debug->setText(message);
-    ui->lbl_debug->setToolTip(
-        devicePath.isEmpty() ? QString() : QStringLiteral("Device path:\n%1").arg(devicePath));
+    const QString toolTip = devicePath.isEmpty()
+        ? QString()
+        : QStringLiteral(
+              "<div style='max-width:500px;'>"
+              "<span style='color:#74c0fc; font-weight:bold;'>Device path</span><br/>"
+              "<span style='font-family:Consolas,monospace;'>%1</span>"
+              "</div>")
+              .arg(devicePath.toHtmlEscaped());
+    ui->lbl_debug->setToolTip(toolTip);
 }
 
 bool atsx11::isMinimizeToTrayEnabled() const

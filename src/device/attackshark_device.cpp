@@ -5,6 +5,7 @@
 #include "attackshark_device.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -18,7 +19,6 @@
 #include <vector>
 
 #if defined(Q_OS_WIN)
-    #include <QEventLoop>
     #include <QTimer>
     #include <windows.h>
     #include <cfgmgr32.h>
@@ -66,6 +66,7 @@ struct AttackSharkDevice::WindowsReadState {
 namespace {
 
 constexpr int kInterReportDelayMs = 150;
+constexpr int kCommandAckTimeoutMs = 1000;
 constexpr int kHotplugCheckIntervalMs = 2000;
 
 struct HidDeviceEntry {
@@ -457,6 +458,9 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
     if (inputPath.isEmpty())
         return false;
 
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG"))
+        qInfo().noquote() << "HID input interface" << inputPath;
+
     auto state = std::make_unique<WindowsReadState>();
     state->readHandle = CreateFileW(
         reinterpret_cast<LPCWSTR>(inputPath.utf16()), GENERIC_READ,
@@ -665,6 +669,11 @@ void AttackSharkDevice::onWindowsReadReady()
 
 void AttackSharkDevice::parseIncomingReport(const uint8_t *buf, int length)
 {
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG")) {
+        qInfo().noquote() << "RX report"
+                          << QByteArray(reinterpret_cast<const char *>(buf), length).toHex(' ');
+    }
+
     // Attack Shark X11 wireless packet handling on Interface 2:
     // 1. DPI Stage Switch Notification from physical mouse button:
     // Signature: [0x03, 0x10, 0x10, <stage 1-based>, 0x00]
@@ -679,8 +688,9 @@ void AttackSharkDevice::parseIncomingReport(const uint8_t *buf, int length)
     }
 
     // 1b. Command acknowledgement from the firmware:
-    // Signature: [0x03, 0x10, 0x50, <status 0=ok>, <reportId>]
-    if (length >= 5 && buf[0] == 0x03 && buf[1] == 0x10 && buf[2] == 0x50) {
+    // Signature: [0x03, 0x10 or 0x55, 0x50, <status 0=ok>, <reportId>]
+    if (length >= 5 && buf[0] == 0x03 && (buf[1] == 0x10 || buf[1] == 0x55)
+        && buf[2] == 0x50) {
         emit commandAcknowledged(static_cast<int>(buf[4]), buf[3] == 0x00);
     }
 
@@ -1026,6 +1036,65 @@ void AttackSharkDevice::buildDpiAndSensorReport(const MouseConfig &config, uint8
     std::memcpy(out, report, sizeof(report));
 }
 
+bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
+    const uint8_t *data, size_t length, QString *errorMessage)
+{
+    if (length == 0) {
+        if (errorMessage)
+            *errorMessage = QStringLiteral("Cannot wait for acknowledgement of an empty Feature Report.");
+        return false;
+    }
+
+    onDeviceReadyRead();
+
+    const int reportId = static_cast<int>(data[0]);
+    bool receivedAck = false;
+    bool ackSucceeded = false;
+    QEventLoop waitLoop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+
+    const QMetaObject::Connection ackConnection = connect(
+        this, &AttackSharkDevice::commandAcknowledged, &waitLoop,
+        [&waitLoop, reportId, &receivedAck, &ackSucceeded](int acknowledgedReportId, bool ok) {
+            if (acknowledgedReportId != reportId)
+                return;
+            receivedAck = true;
+            ackSucceeded = ok;
+            waitLoop.quit();
+        });
+
+    if (!sendFeatureReport(data, length, errorMessage)) {
+        disconnect(ackConnection);
+        return false;
+    }
+
+    connect(&timeout, &QTimer::timeout, &waitLoop, &QEventLoop::quit);
+    timeout.start(kCommandAckTimeoutMs);
+    waitLoop.exec();
+    disconnect(ackConnection);
+
+    if (!receivedAck) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral(
+                "The device did not acknowledge Feature Report 0x%1. The HID write was accepted, "
+                "but the configuration was not confirmed.")
+                .arg(reportId, 2, 16, QLatin1Char('0'));
+        }
+        return false;
+    }
+
+    if (!ackSucceeded) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("The device rejected Feature Report 0x%1.")
+                .arg(reportId, 2, 16, QLatin1Char('0'));
+        }
+        return false;
+    }
+
+    return true;
+}
+
 bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *errorMessage)
 {
     if (!config.isValid()) {
@@ -1037,7 +1106,7 @@ bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *e
     // 1. Send DPI & Sensor Report first (Report 0x04)
     uint8_t dpiReport[56];
     buildDpiAndSensorReport(config, dpiReport);
-    if (!sendFeatureReport(dpiReport, sizeof(dpiReport), errorMessage))
+    if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
         return false;
 
     QThread::msleep(kInterReportDelayMs);
@@ -1047,7 +1116,7 @@ bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *e
     // rather than staying stuck on the DPI stage indicator.
     uint8_t colorReport[15];
     buildColorAndPowerReport(config, colorReport);
-    if (!sendFeatureReport(colorReport, sizeof(colorReport), errorMessage))
+    if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
         return false;
 
     QThread::msleep(kInterReportDelayMs);
@@ -1075,7 +1144,7 @@ bool AttackSharkDevice::sendColorReport(const MouseConfig &config, QString *erro
 {
     uint8_t colorReport[15];
     buildColorAndPowerReport(config, colorReport);
-    const bool ok = sendFeatureReport(colorReport, sizeof(colorReport), errorMessage);
+    const bool ok = sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage);
     onDeviceReadyRead();
     return ok;
 }

@@ -14,6 +14,9 @@ Reference document for the USB HID packets of the **Attack Shark X11** (Beken BK
   * Write: USB Feature Report via `ioctl(fd, HIDIOCSFEATURE(len), data)`
   * Notification read: Interrupt Input Report via `read(fd, buf, sizeof(buf))`
 
+This protocol covers the wired and USB-receiver connections only. Bluetooth LE uses a separate
+GATT transport; its configuration command format is not established here.
+
 ---
 
 ## 2. Feature Reports (Host $\rightarrow$ Mouse)
@@ -133,12 +136,17 @@ Received by performing an asynchronous `read()` on the `/dev/hidrawX` descriptor
 
 ### 3.1 ACK Response to Host Commands
 ```
-[0x03, 0x10, 0x50, <status>, <report_id>]
+[0x03, 0x10 or 0x55, 0x50, <status>, <report_id>]
 ```
 * `<status>`:
   * `0x00`: Success (command accepted and configuration applied).
   * `0x01`: Error / Invalid checksum / Value out of range.
 * `<report_id>`: ID of the report to which the response refers (e.g., `0x04` for DPI).
+
+An OS reporting that a Feature Report write succeeded only confirms that the HID transport accepted
+the write. For reports with a documented ACK (including `0x04` and `0x05`), the application must
+also receive a successful ACK for the matching report ID before reporting those settings as applied.
+A missing ACK or a non-zero status means the setting was not confirmed.
 
 ---
 

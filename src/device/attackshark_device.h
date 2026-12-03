@@ -63,6 +63,8 @@ private slots:
 
 private:
     bool sendFeatureReport(const uint8_t *data, size_t length, QString *errorMessage = nullptr);
+    bool sendFeatureReportAndWaitForAck(const uint8_t *data, size_t length,
+                                        QString *errorMessage = nullptr);
     void parseIncomingReport(const uint8_t *buf, int length);
 
 #if defined(Q_OS_WIN)
