@@ -45,7 +45,7 @@ private slots:
     void onSettingsDeviceSelected(const QString &devicePath);
     void reloadSettingsUi(const QString &profileName);
     void onBatteryStatusUpdated(const attackshark::BatteryStatus &status);
-    void onConnectionModeChanged(bool isWired, const QString &hidrawPath);
+    void onConnectionModeChanged(bool isWired, const QString &interfacePath);
     void onHardwareDpiStageChanged(int stageIndex);
     void onDeviceDisconnected();
     void updateInfoLabels();

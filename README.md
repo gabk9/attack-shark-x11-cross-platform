@@ -11,7 +11,7 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 | Platform | Status                                 |
 |----------|----------------------------------------|
 | Linux    | <badge>Original implementation</badge> |
-| Windows  | Planned                                |
+| Windows  | Native HID backend implemented; hardware validation and release support pending |
 | macOS    | Planned                                |
 | FreeBSD  | Planned                                |
 

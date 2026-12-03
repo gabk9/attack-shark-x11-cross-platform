@@ -200,8 +200,7 @@ struct BatteryStatus {
 };
 
 struct DeviceInfo {
-    QString path;       // e.g. /dev/hidraw7 or /dev/hidraw18
-    QString hidrawPath; // e.g. /dev/hidraw7 (Interface 2 for config/telemetry)
+    QString path; // Platform-specific HID device path
     QString name;
     uint16_t vid = 0;
     uint16_t pid = 0;

@@ -21,8 +21,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Qt dependencies
 # ---------------------------------------------------------------------------
 
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets DBus)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets DBus)
+set(QT_REQUIRED_COMPONENTS Widgets)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND QT_REQUIRED_COMPONENTS DBus)
+endif()
+
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS ${QT_REQUIRED_COMPONENTS})
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS ${QT_REQUIRED_COMPONENTS})
 
 # ---------------------------------------------------------------------------
 # Source files
@@ -82,11 +87,15 @@ target_include_directories(attackshark-x11 PRIVATE
 # Compiler options
 # ---------------------------------------------------------------------------
 
-target_compile_options(attackshark-x11 PRIVATE
-    -Wall
-    -Wextra
-    -Wpedantic
-)
+if(MSVC)
+    target_compile_options(attackshark-x11 PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(attackshark-x11 PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+endif()
 
 # ---------------------------------------------------------------------------
 # Qt libraries
@@ -94,8 +103,15 @@ target_compile_options(attackshark-x11 PRIVATE
 
 target_link_libraries(attackshark-x11 PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets
-    Qt${QT_VERSION_MAJOR}::DBus
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(attackshark-x11 PRIVATE Qt${QT_VERSION_MAJOR}::DBus)
+endif()
+
+if(WIN32)
+    target_link_libraries(attackshark-x11 PRIVATE setupapi hid)
+endif()
 
 # ---------------------------------------------------------------------------
 # Installation
