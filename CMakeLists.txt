@@ -1,4 +1,3 @@
-```cmake
 cmake_minimum_required(VERSION 3.16)
 
 project(attack-shark-x11-cross-platform
@@ -191,4 +190,3 @@ endif()
 if(QT_VERSION_MAJOR EQUAL 6)
     qt_finalize_executable(attackshark-x11)
 endif()
-```
