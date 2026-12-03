@@ -1,5 +1,4 @@
-#include "atsx11.h"
-
+#include "ui/atsx11.h"
 #include <QApplication>
 #include <QColor>
 #include <QPalette>
