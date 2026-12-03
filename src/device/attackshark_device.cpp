@@ -355,8 +355,8 @@ void AttackSharkDevice::parseIncomingReport(const uint8_t *buf, ssize_t length)
         }
         pct = std::clamp(pct, 0, 100);
 
-        // State: 0x02 = Charging, 0x03 = Fully charged, 0x01 = Discharging
-        const bool charging = m_isWired || (state == 0x02);
+        // Keep the charging indicator active while docked, including after the battery is full.
+        const bool charging = m_isWired || state == 0x02 || state == 0x03;
 
         if (m_lastBattery.percentage != pct || m_lastBattery.isCharging != charging) {
             m_lastBattery.percentage = pct;
