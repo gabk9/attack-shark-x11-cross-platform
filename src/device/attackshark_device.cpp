@@ -14,12 +14,14 @@
 #include <cerrno>
 #include <cstring>
 #include <cwchar>
+#include <iterator>
 #include <vector>
 
 #if defined(Q_OS_WIN)
     #include <QEventLoop>
     #include <QTimer>
     #include <windows.h>
+    #include <cfgmgr32.h>
     #include <hidsdi.h>
     #include <hidpi.h>
     #include <setupapi.h>
@@ -42,6 +44,22 @@ struct AttackSharkDevice::WindowsReadState {
     std::vector<uint8_t> buffer = std::vector<uint8_t>(64);
     QWinEventNotifier *notifier = nullptr;
     USHORT featureReportLength = 0;
+
+    ~WindowsReadState()
+    {
+        if (notifier) {
+            notifier->setEnabled(false);
+            delete notifier;
+        }
+        if (readHandle != INVALID_HANDLE_VALUE) {
+            CancelIoEx(readHandle, &overlapped);
+            CloseHandle(readHandle);
+        }
+        if (featureHandle != INVALID_HANDLE_VALUE)
+            CloseHandle(featureHandle);
+        if (readEvent)
+            CloseHandle(readEvent);
+    }
 };
 #endif
 
@@ -52,11 +70,14 @@ constexpr int kHotplugCheckIntervalMs = 2000;
 
 struct HidDeviceEntry {
     QString path;
+    QString inputPath;
     QString usbDirPath;
     QString productName;
     uint16_t vid = 0;
     uint16_t pid = 0;
     int interfaceNumber = -1;
+    int inputReportLength = 0;
+    int featureReportLength = 0;
 };
 
 const uint8_t kPollingRatePayloads[4][2] = {
@@ -80,14 +101,14 @@ int interfaceNumberFromHardwareIds(const QString &hardwareIds)
 
 QList<HidDeviceEntry> scanHidDevices()
 {
-    QList<HidDeviceEntry> entries;
+    QList<HidDeviceEntry> collections;
     GUID hidGuid {};
     HidD_GetHidGuid(&hidGuid);
 
     HDEVINFO devices = SetupDiGetClassDevsW(
         &hidGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (devices == INVALID_HANDLE_VALUE)
-        return entries;
+        return collections;
 
     for (DWORD index = 0; ; ++index) {
         SP_DEVICE_INTERFACE_DATA interfaceData {};
@@ -112,7 +133,7 @@ QList<HidDeviceEntry> scanHidDevices()
             continue;
 
         HANDLE handle = CreateFileW(
-            detail->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+            detail->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE)
             continue;
@@ -151,11 +172,53 @@ QList<HidDeviceEntry> scanHidDevices()
         entry.vid = attributes.VendorID;
         entry.pid = attributes.ProductID;
         entry.interfaceNumber = interfaceNumberFromHardwareIds(hardwareIds);
-        entries.append(entry);
+
+        wchar_t parentInstanceId[MAX_DEVICE_ID_LEN] {};
+        DEVINST parent = 0;
+        if (CM_Get_Parent(&parent, deviceInfo.DevInst, 0) == CR_SUCCESS
+            && CM_Get_Device_IDW(parent, parentInstanceId,
+                                 static_cast<ULONG>(std::size(parentInstanceId)), 0) == CR_SUCCESS) {
+            entry.usbDirPath = QString::fromWCharArray(parentInstanceId);
+        }
+
+        PHIDP_PREPARSED_DATA preparsedData = nullptr;
+        if (HidD_GetPreparsedData(handle, &preparsedData)) {
+            HIDP_CAPS capabilities {};
+            if (HidP_GetCaps(preparsedData, &capabilities) == HIDP_STATUS_SUCCESS) {
+                entry.inputReportLength = capabilities.InputReportByteLength;
+                entry.featureReportLength = capabilities.FeatureReportByteLength;
+            }
+            HidD_FreePreparsedData(preparsedData);
+        }
+        collections.append(entry);
         CloseHandle(handle);
     }
 
     SetupDiDestroyDeviceInfoList(devices);
+
+    QList<HidDeviceEntry> entries;
+    for (HidDeviceEntry &entry : collections) {
+        if (isAttackSharkDevice(entry.vid, entry.pid)
+            && entry.interfaceNumber == kConfigInterface) {
+            if (entry.featureReportLength == 0)
+                continue;
+
+            for (const HidDeviceEntry &sibling : collections) {
+                if (sibling.usbDirPath == entry.usbDirPath
+                    && sibling.interfaceNumber == kConfigInterface
+                    && sibling.inputReportLength >= 5) {
+                    entry.inputPath = sibling.path;
+                    entry.inputReportLength = sibling.inputReportLength;
+                    break;
+                }
+            }
+            entries.append(entry);
+        } else {
+            entry.inputPath = entry.path;
+            entries.append(entry);
+        }
+    }
+
     return entries;
 }
 #else
@@ -203,6 +266,7 @@ QList<HidDeviceEntry> scanHidDevices()
 
         HidDeviceEntry entry;
         entry.path            = QStringLiteral("/dev/") + name;
+        entry.inputPath       = entry.path;
         entry.usbDirPath      = usbDir;
         entry.productName     = prod;
         entry.vid             = vid;
@@ -214,6 +278,20 @@ QList<HidDeviceEntry> scanHidDevices()
     return entries;
 }
 #endif
+
+QString inputPathForConfigPath(const QString &configPath)
+{
+    for (const HidDeviceEntry &entry : scanHidDevices()) {
+#if defined(Q_OS_WIN)
+        const bool matches = entry.path.compare(configPath, Qt::CaseInsensitive) == 0;
+#else
+        const bool matches = entry.path == configPath;
+#endif
+        if (matches)
+            return entry.inputPath;
+    }
+    return {};
+}
 
 } // namespace
 
@@ -375,9 +453,13 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
         return false;
 
 #if defined(Q_OS_WIN)
+    const QString inputPath = inputPathForConfigPath(interfacePath);
+    if (inputPath.isEmpty())
+        return false;
+
     auto state = std::make_unique<WindowsReadState>();
     state->readHandle = CreateFileW(
-        reinterpret_cast<LPCWSTR>(interfacePath.utf16()), GENERIC_READ,
+        reinterpret_cast<LPCWSTR>(inputPath.utf16()), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
         FILE_FLAG_OVERLAPPED, nullptr);
     if (state->readHandle == INVALID_HANDLE_VALUE)
@@ -387,25 +469,38 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
         reinterpret_cast<LPCWSTR>(interfacePath.utf16()), GENERIC_READ | GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (state->featureHandle == INVALID_HANDLE_VALUE)
+        return false;
 
     PHIDP_PREPARSED_DATA preparsedData = nullptr;
-    if (HidD_GetPreparsedData(state->readHandle, &preparsedData)) {
-        HIDP_CAPS capabilities {};
-        if (HidP_GetCaps(preparsedData, &capabilities) == HIDP_STATUS_SUCCESS) {
-            state->featureReportLength = capabilities.FeatureReportByteLength;
-            if (capabilities.InputReportByteLength > 0)
-                state->buffer.resize(capabilities.InputReportByteLength);
-        }
+    if (!HidD_GetPreparsedData(state->featureHandle, &preparsedData))
+        return false;
+    HIDP_CAPS capabilities {};
+    if (HidP_GetCaps(preparsedData, &capabilities) != HIDP_STATUS_SUCCESS) {
         HidD_FreePreparsedData(preparsedData);
-    }
-
-    state->readEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!state->readEvent) {
-        if (state->featureHandle != INVALID_HANDLE_VALUE)
-            CloseHandle(state->featureHandle);
-        CloseHandle(state->readHandle);
         return false;
     }
+    state->featureReportLength = capabilities.FeatureReportByteLength;
+    HidD_FreePreparsedData(preparsedData);
+    if (state->featureReportLength == 0)
+        return false;
+
+    preparsedData = nullptr;
+    if (!HidD_GetPreparsedData(state->readHandle, &preparsedData))
+        return false;
+    capabilities = {};
+    if (HidP_GetCaps(preparsedData, &capabilities) != HIDP_STATUS_SUCCESS) {
+        HidD_FreePreparsedData(preparsedData);
+        return false;
+    }
+    state->buffer.resize(capabilities.InputReportByteLength);
+    HidD_FreePreparsedData(preparsedData);
+    if (state->buffer.empty())
+        return false;
+
+    state->readEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!state->readEvent)
+        return false;
     state->overlapped.hEvent = state->readEvent;
     state->notifier = new QWinEventNotifier(state->readEvent, this);
     connect(state->notifier, &QWinEventNotifier::activated, this,
@@ -456,27 +551,7 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
 void AttackSharkDevice::closeDevice()
 {
 #if defined(Q_OS_WIN)
-    if (m_windows) {
-        if (m_windows->notifier) {
-            m_windows->notifier->setEnabled(false);
-            delete m_windows->notifier;
-            m_windows->notifier = nullptr;
-        }
-        if (m_windows->readHandle != INVALID_HANDLE_VALUE) {
-            CancelIoEx(m_windows->readHandle, &m_windows->overlapped);
-            CloseHandle(m_windows->readHandle);
-            m_windows->readHandle = INVALID_HANDLE_VALUE;
-        }
-        if (m_windows->featureHandle != INVALID_HANDLE_VALUE) {
-            CloseHandle(m_windows->featureHandle);
-            m_windows->featureHandle = INVALID_HANDLE_VALUE;
-        }
-        if (m_windows->readEvent) {
-            CloseHandle(m_windows->readEvent);
-            m_windows->readEvent = nullptr;
-        }
-        m_windows.reset();
-    }
+    m_windows.reset();
 #else
     if (m_readNotifier) {
         m_readNotifier->setEnabled(false);
@@ -721,7 +796,14 @@ bool AttackSharkDevice::sendFeatureReport(const uint8_t *data, size_t length, QS
         if (tempOpened)
             CloseHandle(targetHandle);
         if (errorMessage) {
-            *errorMessage = QStringLiteral("The HID interface reports an unsupported Feature Report size.");
+            if (reportLength == 0) {
+                *errorMessage = QStringLiteral("The HID collection does not expose Feature Reports.");
+            } else {
+                *errorMessage = QStringLiteral("Feature Report 0x%1 is %2 bytes, but the HID collection supports at most %3 bytes.")
+                    .arg(static_cast<unsigned int>(data[0]))
+                    .arg(static_cast<qulonglong>(length))
+                    .arg(reportLength);
+            }
         }
         return false;
     }

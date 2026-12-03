@@ -18,6 +18,11 @@ namespace {
 constexpr auto kSettingsOrg = "AttackShark";
 constexpr auto kSettingsApp = "X11";
 constexpr int kBuiltinPresetCount = 4;
+#if defined(Q_OS_WIN)
+constexpr bool kDefaultMinimizeToTray = false;
+#else
+constexpr bool kDefaultMinimizeToTray = true;
+#endif
 
 QString autostartFilePath()
 {
@@ -63,7 +68,8 @@ settings::settings(QWidget *parent)
     ui->chbox_alldevices->setChecked(allDevices);
     ui->chbox_alldevices->blockSignals(false);
 
-    ui->chkbox_minimizeTray->setChecked(qSettings.value(QStringLiteral("minimizeToTray"), true).toBool());
+    ui->chkbox_minimizeTray->setChecked(
+        qSettings.value(QStringLiteral("minimizeToTray"), kDefaultMinimizeToTray).toBool());
     ui->chkbox_autostartup->setChecked(QFile::exists(autostartFilePath()));
 
     populateDevices(allDevices);
@@ -89,7 +95,10 @@ void settings::populateDevices(bool allDevices)
     ui->cbox_devices->clear();
     m_devicesConnected = attackshark::AttackSharkDevice::enumerateDevices(allDevices);
     for (const auto &device : m_devicesConnected) {
-        ui->cbox_devices->addItem(QStringLiteral("%1 (%2)").arg(device.name, device.path));
+        const int index = ui->cbox_devices->count();
+        ui->cbox_devices->addItem(device.name);
+        ui->cbox_devices->setItemData(
+            index, QStringLiteral("Device path:\n%1").arg(device.path), Qt::ToolTipRole);
     }
 }
 

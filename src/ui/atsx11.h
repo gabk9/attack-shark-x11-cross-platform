@@ -60,6 +60,7 @@ private:
     void connectToDevice(const QString &devicePath);
     void loadSettings();
     void saveSettings();
+    void setDebugStatus(const QString &message, const QString &devicePath = QString());
     attackshark::MouseConfig collectUiConfig() const;
     void applyConfigToUi(const attackshark::MouseConfig &cfg);
     void updateLedColorButton();

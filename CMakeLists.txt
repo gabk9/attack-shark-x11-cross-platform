@@ -110,7 +110,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(WIN32)
-    target_link_libraries(attackshark-x11 PRIVATE setupapi hid)
+    target_link_libraries(attackshark-x11 PRIVATE setupapi hid cfgmgr32)
 endif()
 
 # ---------------------------------------------------------------------------
