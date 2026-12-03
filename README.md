@@ -2,6 +2,10 @@
 
 ![UI Demo](./assets/ui_demo.png)
 
+<div align="center">
+    <p><em>Note: Images may be outdated as the project is under continuous development.</em></p>
+</div>
+
 A cross-platform configuration utility for the **Attack Shark X11 wireless gaming mouse**. This project aims to provide an open-source alternative to the official Windows configuration software, allowing users to configure their mouse across multiple operating systems.
 
 Originally developed as a Linux-focused project, this fork expands the scope to support additional platforms while preserving the original functionality and building upon the existing reverse-engineered HID communication protocol.
