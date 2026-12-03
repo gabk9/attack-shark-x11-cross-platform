@@ -11,11 +11,15 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 | Platform | Status                                 |
 |----------|----------------------------------------|
 | Linux    | <badge>Original implementation</badge> |
-| Windows  | Native HID backend implemented; hardware validation and release support pending |
+| Windows  | Native HID backend hardware-tested for wired and 2.4 GHz; final regression and release validation pending |
 | macOS    | Planned                                |
 | FreeBSD  | Planned                                |
 
 Platform support will be introduced progressively. Compatibility and feature availability may vary between operating systems.
+
+### Configuration connection modes
+
+The implemented configuration protocol uses wired USB or the 2.4 GHz USB receiver. Bluetooth LE configuration is not implemented on Linux or Windows; using the mouse over Bluetooth for pointer input does not mean the app can apply settings over BLE.
 
 ## Disclaimer
 
