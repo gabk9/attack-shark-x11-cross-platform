@@ -6,6 +6,18 @@ project(attack-shark-x11-cross-platform
 )
 
 # ---------------------------------------------------------------------------
+# Build parallelism (Ninja)
+# ---------------------------------------------------------------------------
+
+include(ProcessorCount)
+ProcessorCount(PROJECT_BUILD_PROCESSOR_COUNT)
+if(PROJECT_BUILD_PROCESSOR_COUNT GREATER 0)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS
+        compile_pool=${PROJECT_BUILD_PROCESSOR_COUNT}
+    )
+endif()
+
+# ---------------------------------------------------------------------------
 # Build configuration
 # ---------------------------------------------------------------------------
 
@@ -82,6 +94,10 @@ target_include_directories(attackshark-x11 PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+
+if(PROJECT_BUILD_PROCESSOR_COUNT GREATER 0)
+    set_property(TARGET attackshark-x11 PROPERTY JOB_POOL_COMPILE compile_pool)
+endif()
 
 # ---------------------------------------------------------------------------
 # Compiler options
