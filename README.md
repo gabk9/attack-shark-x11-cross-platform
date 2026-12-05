@@ -37,6 +37,7 @@ No original driver source code is used. The communication protocols were indepen
 
 Installation instructions will be provided for each supported operating system as platform support becomes available.
 
+
 ### Linux
 
 **Build from source (Recommended):**
@@ -46,10 +47,23 @@ git clone https://github.com/gabk9/attack-shark-x11-cross-platform.git
 cd attack-shark-x11-cross-platform
 cmake -S . -B build
 cmake --build build
-./build/attackshark-x11
+./build/attack-shark-x11
 ```
 
-Prebuilt packages can be obtained from the project's [Releases](../../releases) page, when available.
+Prebuilt packages can be obtained from the project's [Releases](releases) page, when available.
+
+### Windows
+
+**Building from source:**
+
+
+```powershell
+git clone https://github.com/gabk9/attack-shark-x11-cross-platform.git
+cd attack-shark-x11-cross-platform
+cmake -S . -B build
+cmake --build build --parallel
+.\build\attack-shark-x11.exe
+```
 
 ## Documentation
 

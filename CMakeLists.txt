@@ -86,6 +86,24 @@ else()
     )
 endif()
 
+set_target_properties(attackshark-x11 PROPERTIES
+    OUTPUT_NAME "attack-shark-x11"
+)
+
+if(WIN32)
+    set_target_properties(attackshark-x11 PROPERTIES
+        WIN32_EXECUTABLE TRUE
+    )
+    configure_file(
+        packaging/windows/attack-shark-x11.rc.in
+        "${CMAKE_CURRENT_BINARY_DIR}/attack-shark-x11.rc"
+        @ONLY
+    )
+    target_sources(attackshark-x11 PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/attack-shark-x11.rc"
+    )
+endif()
+
 # ---------------------------------------------------------------------------
 # Include directories
 # ---------------------------------------------------------------------------

@@ -45,7 +45,11 @@ atsx11::atsx11(QWidget *parent)
     , m_device(this)
 {
     ui->setupUi(this);
+#if defined(Q_OS_WIN)
+    setWindowIcon(QIcon(QStringLiteral(":/images/shark.ico")));
+#else
     setWindowIcon(QIcon(QStringLiteral(":/images/packaging/icons/attackshark-x11.png")));
+#endif
     ui->btn_settings->setIcon(QIcon(QStringLiteral(":/images/assets/wgear.png")));
     ui->lbl_isCharging->setPixmap(QPixmap());
 
