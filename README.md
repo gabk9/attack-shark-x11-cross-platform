@@ -1,6 +1,12 @@
-# Attack Shark X11 — Cross-Platform Configuration Tool
+# Attack Shark X11 Cross-Platform Configuration Tool
 
 ![UI Demo](./assets/ui_demo.png)
+
+<div align="center">
+    <p><em>Note: Images may be outdated as the project is under continuous development.</em></p>
+</div>
+
+---
 
 A cross-platform configuration utility for the **Attack Shark X11 wireless gaming mouse**. This project aims to provide an open-source alternative to the official Windows configuration software, allowing users to configure their mouse across multiple operating systems.
 
@@ -8,14 +14,18 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 
 ## Supported Platforms
 
-| Platform | Status                                 |
-|----------|----------------------------------------|
-| Linux    | <badge>Original implementation</badge> |
-| Windows  | Planned                                |
-| macOS    | Planned                                |
-| FreeBSD  | Planned                                |
+| Platform | Status |
+|----------|--------|
+| Linux | Original implementation |
+| Windows | Native HID backend tested with the mouse over USB wired and the 2.4 GHz receiver; full regression and release validation remain |
+| macOS | Not implemented |
+| FreeBSD | Not implemented |
 
-Platform support will be introduced progressively. Compatibility and feature availability may vary between operating systems.
+Feature availability and device behavior may vary by operating system. Bluetooth LE configuration is not implemented.
+
+### Configuration connection modes
+
+The configuration protocol described in this repository uses wired USB or the 2.4 GHz USB receiver. Bluetooth LE configuration is not implemented on Linux or Windows; using the mouse over Bluetooth for pointer input does not mean the app can apply settings over BLE.
 
 ## Disclaimer
 
@@ -25,34 +35,52 @@ No original driver source code is used. The communication protocols were indepen
 
 ## Installation
 
-Installation instructions will be provided for each supported operating system as platform support becomes available.
-
 ### Linux
 
-**Build from source (Recommended):**
+**Build from source:**
 
 ```sh
-git https://github.com/gabk9/attack-shark-x11-cross-platform.git
+git clone https://github.com/gabk9/attack-shark-x11-cross-platform.git
 cd attack-shark-x11-cross-platform
 cmake -S . -B build
 cmake --build build
-./build/attackshark-x11
+./build/attack-shark-x11
 ```
 
-Prebuilt packages can be obtained from the project's [Releases](../../releases) page, when available.
+Prebuilt packages will be linked from the project's [GitHub Releases](https://github.com/gabk9/attack-shark-x11-cross-platform/releases) page when published.
+
+### Windows
+
+**Build from source** in a configured Qt 6 and CMake environment:
+
+```powershell
+git clone https://github.com/gabk9/attack-shark-x11-cross-platform.git
+cd attack-shark-x11-cross-platform
+cmake -S . -B build
+cmake --build build --parallel
+.\build\attack-shark-x11.exe
+```
+
+To create the portable ZIP and per-user installer, install Inno Setup 6, make sure Qt's `windeployqt` is available on `PATH`, and run:
+
+```powershell
+.\packaging\windows\build-release.ps1
+```
+
+The script writes the portable folder, ZIP, and installer under `dist\windows\`. These local build artifacts are not published automatically.
 
 ## Documentation
 
-Technical documentation and reverse-engineering reports are available in the [`docs/`](docs/) directory.
+Technical documentation and reverse-engineering reports are available in the [`docs/`](docs/README.md) directory.
 
-- [Reverse Engineering Report](docs/REVERSE_ENGINEERING.md): Analysis of the official Windows driver (`AttackShark.exe` / `hiddriver_3.dll`), assembly disassembly snippets, hardware ACK packets, battery ADC steps, and physical button synchronization.
-- [HID Protocol Reference](docs/PROTOCOL.md): Low-level 64-byte Feature Report layouts, 16-bit Big-Endian checksum calculations, PAW3311 step tables, and asynchronous Input Reports.
+- [Reverse Engineering Report](docs/REVERSE_ENGINEERING.md): Historical analysis of the vendor software, device reports, and the original Linux implementation.
+- [HID Protocol Reference](docs/hid-protocol.md): Observed Feature and Input Report layouts, checksums, DPI encoding, and battery/charging telemetry.
 
-Additional platform-specific documentation will be added as implementations become available.
+The reverse-engineering report includes Linux-specific implementation details; those details do not describe the Windows HID transport.
 
-## Features
+## Feature coverage
 
-The following features are implemented in the original Linux version:
+The original Linux implementation includes:
 
 - [x] Polling Rate Configuration
 - [x] DPI Configuration
@@ -77,17 +105,16 @@ The following features are implemented in the original Linux version:
 - [x] Low Battery Notification
 - [ ] Macro Support
 
-Feature availability on other operating systems will depend on their respective implementations.
+Windows has a native HID backend and has been tested with the wired and 2.4 GHz connections. Full feature-by-feature regression and release validation are still pending. Bluetooth LE configuration and macro support are not implemented.
 
 ## Development Goals
 
 - [x] Original Linux implementation
-- [ ] Shared cross-platform architecture
-- [ ] Windows support
-- [ ] macOS support
-- [ ] FreeBSD support
-- [ ] Unified HID communication layer
-- [ ] Cross-platform build and packaging
+- [x] Native Windows HID backend for wired and 2.4 GHz connections
+- [x] Windows portable and installer build scripts
+- [ ] Complete Windows regression and release validation
+- [ ] Bluetooth LE configuration
+- [ ] macOS and FreeBSD backends
 - [ ] Feature parity across supported platforms
 
 ## Acknowledgements

@@ -1,6 +1,6 @@
-# HID Protocol Specification: Attack Shark X11
+# Attack Shark X11 HID Protocol Reference
 
-Reference document for the USB HID packets of the **Attack Shark X11** (Beken BK2535 chipset / PixArt PAW3311).
+This document records observed USB HID reports for the **Attack Shark X11** (Beken BK2535 chipset / PixArt PAW3311). It focuses on report contents, not operating-system APIs; transport and device-discovery details are platform-specific.
 
 ---
 
@@ -10,9 +10,11 @@ Reference document for the USB HID packets of the **Attack Shark X11** (Beken BK
 * **Product ID Wireless (PID)**: `0xFA60`
 * **Product ID Wired/Charging (PID)**: `0xFA61`
 * **Target Interface**: `bInterfaceNumber == 2` (Vendor Configuration Interface)
-* **Transport Channel**:
-  * Write: USB Feature Report via `ioctl(fd, HIDIOCSFEATURE(len), data)`
-  * Notification read: Interrupt Input Report via `read(fd, buf, sizeof(buf))`
+* **Report channels**:
+  * Configuration: USB Feature Reports sent to the vendor configuration interface.
+  * Notifications: Interrupt Input Reports received from that interface.
+
+The report formats documented here apply to wired USB and the 2.4 GHz USB receiver. Bluetooth LE uses a separate GATT transport; its configuration command format is not established here. On Linux, the original backend accesses the interface through hidraw; Windows uses its native HID backend.
 
 ---
 
@@ -40,7 +42,9 @@ Byte 25..48: Stage Colors  (8 RGB triplets for the colors associated with DPI st
              - Stage 3: 0x00, 0x00, 0xFF (Blue)
              - Stage 4: 0xFF, 0xFF, 0x00 (Yellow)
              - Stage 5: 0x00, 0xFF, 0xFF (Cyan)
-             - Stage 6..8: 0xFF/0x00 padding
+             - Stage 6: 0xFF, 0x00, 0xFF (Purple, default)
+             - Stage 7: 0xFF, 0x80, 0x00 (Orange, default)
+             - Stage 8: 0xFF, 0xFF, 0xFF (White, default)
 Byte 49:     LOD           (Lift-Off Distance: 0x02 = 2mm, 0x01 = 1mm)
 Byte 50..51: Checksum 16   (Big-Endian 16-bit sum of bytes 3..49 inclusive)
 Byte 52..63: 0x00 ...      (Zero padding up to 64 bytes)
@@ -129,16 +133,25 @@ Byte 05..63: 0x00 ... (Zero padding)
 
 ## 3. Asynchronous Input Reports (Mouse $\rightarrow$ Host)
 
-Received by performing an asynchronous `read()` on the `/dev/hidrawX` descriptor.
+Received asynchronously from the device's vendor configuration interface. On Linux, the original backend reads these reports from the corresponding `/dev/hidrawX` descriptor.
 
 ### 3.1 ACK Response to Host Commands
 ```
-[0x03, 0x10, 0x50, <status>, <report_id>]
+[0x03, 0x10 or 0x55, 0x50, <status>, <report_id>]
 ```
 * `<status>`:
   * `0x00`: Success (command accepted and configuration applied).
   * `0x01`: Error / Invalid checksum / Value out of range.
 * `<report_id>`: ID of the report to which the response refers (e.g., `0x04` for DPI).
+
+An OS reporting that a Feature Report write succeeded only confirms that the HID transport accepted
+the write. For reports with a documented ACK (including `0x04` and `0x05`), the application must
+also receive a successful ACK for the matching report ID before reporting those settings as applied.
+A missing ACK or a non-zero status means the setting was not confirmed.
+
+Automatic updates send only the report associated with the changed setting (DPI/sensor `0x04`,
+LED/power `0x05`, or polling rate `0x06`). The explicit Apply action sends the complete configuration,
+including the default button mapping in report `0x08`.
 
 ---
 

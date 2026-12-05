@@ -1,25 +1,95 @@
+#if defined(_WIN32) && !defined(NOMINMAX)
+#define NOMINMAX
+#endif
+
 #include "attackshark_device.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
-#include <QThread>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
-#include <linux/hidraw.h>
-#include <poll.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
+#include <cwchar>
+#include <iterator>
+#include <vector>
+
+#if defined(Q_OS_WIN)
+    #include <QTimer>
+    #include <windows.h>
+    #include <cfgmgr32.h>
+    #include <hidsdi.h>
+    #include <hidpi.h>
+    #include <setupapi.h>
+#else
+    #include <fcntl.h>
+    #include <linux/hidraw.h>
+    #include <poll.h>
+    #include <sys/ioctl.h>
+    #include <unistd.h>
+#endif
 
 namespace attackshark {
+
+#if defined(Q_OS_WIN)
+struct AttackSharkDevice::WindowsReadState {
+    HANDLE readHandle = INVALID_HANDLE_VALUE;
+    HANDLE featureHandle = INVALID_HANDLE_VALUE;
+    HANDLE readEvent = nullptr;
+    OVERLAPPED overlapped {};
+    std::vector<uint8_t> buffer = std::vector<uint8_t>(64);
+    QWinEventNotifier *notifier = nullptr;
+    USHORT featureReportLength = 0;
+
+    ~WindowsReadState()
+    {
+        if (notifier) {
+            notifier->setEnabled(false);
+            delete notifier;
+        }
+        if (readHandle != INVALID_HANDLE_VALUE) {
+            CancelIoEx(readHandle, &overlapped);
+            CloseHandle(readHandle);
+        }
+        if (featureHandle != INVALID_HANDLE_VALUE)
+            CloseHandle(featureHandle);
+        if (readEvent)
+            CloseHandle(readEvent);
+    }
+};
+#endif
 
 namespace {
 
 constexpr int kInterReportDelayMs = 150;
+constexpr int kCommandAckTimeoutMs = 1000;
+#if defined(Q_OS_WIN)
+constexpr int kHotplugCheckIntervalMs = 500;
+#else
 constexpr int kHotplugCheckIntervalMs = 2000;
+#endif
+
+void waitForInterReportDelay()
+{
+    QEventLoop waitLoop;
+    QTimer::singleShot(kInterReportDelayMs, &waitLoop, &QEventLoop::quit);
+    waitLoop.exec();
+}
+
+struct HidDeviceEntry {
+    QString path;
+    QString inputPath;
+    QString usbDirPath;
+    QString productName;
+    uint16_t vid = 0;
+    uint16_t pid = 0;
+    int interfaceNumber = -1;
+    int inputReportLength = 0;
+    int featureReportLength = 0;
+};
 
 const uint8_t kPollingRatePayloads[4][2] = {
     {0x08, 0xF7}, // 125 Hz
@@ -28,6 +98,141 @@ const uint8_t kPollingRatePayloads[4][2] = {
     {0x01, 0xFE}, // 1000 Hz
 };
 
+#if defined(Q_OS_WIN)
+int interfaceNumberFromHardwareIds(const QString &hardwareIds)
+{
+    static const QRegularExpression interfacePattern(QStringLiteral("&MI_([0-9A-Fa-f]{2})"));
+    const QRegularExpressionMatch match = interfacePattern.match(hardwareIds);
+    if (!match.hasMatch())
+        return -1;
+    bool ok = false;
+    const int number = match.captured(1).toInt(&ok, 16);
+    return ok ? number : -1;
+}
+
+QList<HidDeviceEntry> scanHidDevices()
+{
+    QList<HidDeviceEntry> collections;
+    GUID hidGuid {};
+    HidD_GetHidGuid(&hidGuid);
+
+    HDEVINFO devices = SetupDiGetClassDevsW(
+        &hidGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (devices == INVALID_HANDLE_VALUE)
+        return collections;
+
+    for (DWORD index = 0; ; ++index) {
+        SP_DEVICE_INTERFACE_DATA interfaceData {};
+        interfaceData.cbSize = sizeof(interfaceData);
+        if (!SetupDiEnumDeviceInterfaces(devices, nullptr, &hidGuid, index, &interfaceData))
+            break;
+
+        SP_DEVINFO_DATA deviceInfo {};
+        deviceInfo.cbSize = sizeof(deviceInfo);
+        DWORD requiredSize = 0;
+        SetupDiGetDeviceInterfaceDetailW(
+            devices, &interfaceData, nullptr, 0, &requiredSize, &deviceInfo);
+        if (requiredSize == 0)
+            continue;
+
+        std::vector<uint8_t> detailBuffer(requiredSize);
+        auto *detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W *>(detailBuffer.data());
+        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+        deviceInfo.cbSize = sizeof(deviceInfo);
+        if (!SetupDiGetDeviceInterfaceDetailW(
+                devices, &interfaceData, detail, requiredSize, nullptr, &deviceInfo))
+            continue;
+
+        HANDLE handle = CreateFileW(
+            detail->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+            continue;
+
+        HIDD_ATTRIBUTES attributes {};
+        attributes.Size = sizeof(attributes);
+        if (!HidD_GetAttributes(handle, &attributes)) {
+            CloseHandle(handle);
+            continue;
+        }
+
+        DWORD idsSize = 0;
+        SetupDiGetDeviceRegistryPropertyW(
+            devices, &deviceInfo, SPDRP_HARDWAREID, nullptr, nullptr, 0, &idsSize);
+        std::vector<wchar_t> ids((idsSize / sizeof(wchar_t)) + 1, L'\0');
+        if (idsSize > 0) {
+            SetupDiGetDeviceRegistryPropertyW(
+                devices, &deviceInfo, SPDRP_HARDWAREID, nullptr,
+                reinterpret_cast<PBYTE>(ids.data()), idsSize, nullptr);
+        }
+
+        QString hardwareIds;
+        for (const wchar_t *id = ids.data(); *id; id += std::wcslen(id) + 1)
+            hardwareIds += QString::fromWCharArray(id) + QLatin1Char('\n');
+
+        wchar_t product[256] {};
+        QString productName = HidD_GetProductString(handle, product, sizeof(product))
+            ? QString::fromWCharArray(product).trimmed()
+            : QString();
+        if (productName.isEmpty())
+            productName = QStringLiteral("HID device");
+
+        HidDeviceEntry entry;
+        entry.path = QString::fromWCharArray(detail->DevicePath);
+        entry.productName = productName;
+        entry.vid = attributes.VendorID;
+        entry.pid = attributes.ProductID;
+        entry.interfaceNumber = interfaceNumberFromHardwareIds(hardwareIds);
+
+        wchar_t parentInstanceId[MAX_DEVICE_ID_LEN] {};
+        DEVINST parent = 0;
+        if (CM_Get_Parent(&parent, deviceInfo.DevInst, 0) == CR_SUCCESS
+            && CM_Get_Device_IDW(parent, parentInstanceId,
+                                 static_cast<ULONG>(std::size(parentInstanceId)), 0) == CR_SUCCESS) {
+            entry.usbDirPath = QString::fromWCharArray(parentInstanceId);
+        }
+
+        PHIDP_PREPARSED_DATA preparsedData = nullptr;
+        if (HidD_GetPreparsedData(handle, &preparsedData)) {
+            HIDP_CAPS capabilities {};
+            if (HidP_GetCaps(preparsedData, &capabilities) == HIDP_STATUS_SUCCESS) {
+                entry.inputReportLength = capabilities.InputReportByteLength;
+                entry.featureReportLength = capabilities.FeatureReportByteLength;
+            }
+            HidD_FreePreparsedData(preparsedData);
+        }
+        collections.append(entry);
+        CloseHandle(handle);
+    }
+
+    SetupDiDestroyDeviceInfoList(devices);
+
+    QList<HidDeviceEntry> entries;
+    for (HidDeviceEntry &entry : collections) {
+        if (isAttackSharkDevice(entry.vid, entry.pid)
+            && entry.interfaceNumber == kConfigInterface) {
+            if (entry.featureReportLength == 0)
+                continue;
+
+            for (const HidDeviceEntry &sibling : collections) {
+                if (sibling.usbDirPath == entry.usbDirPath
+                    && sibling.interfaceNumber == kConfigInterface
+                    && sibling.inputReportLength >= 5) {
+                    entry.inputPath = sibling.path;
+                    entry.inputReportLength = sibling.inputReportLength;
+                    break;
+                }
+            }
+            entries.append(entry);
+        } else {
+            entry.inputPath = entry.path;
+            entries.append(entry);
+        }
+    }
+
+    return entries;
+}
+#else
 QString readSysfsLine(const QString &path)
 {
     QFile f(path);
@@ -36,18 +241,9 @@ QString readSysfsLine(const QString &path)
     return QString::fromUtf8(f.readLine()).trimmed();
 }
 
-struct SysfsHidrawEntry {
-    QString hidrawNode; // e.g. /dev/hidraw7
-    QString usbDirPath; // canonical USB device sysfs dir (e.g. /sys/devices/.../usb7/7-1)
-    QString productName;
-    uint16_t vid = 0;
-    uint16_t pid = 0;
-    int interfaceNumber = -1;
-};
-
-QList<SysfsHidrawEntry> scanSysfsHidraw()
+QList<HidDeviceEntry> scanHidDevices()
 {
-    QList<SysfsHidrawEntry> entries;
+    QList<HidDeviceEntry> entries;
     QDir hidrawClassDir(QStringLiteral("/sys/class/hidraw"));
     const QStringList names = hidrawClassDir.entryList(
         QStringList{QStringLiteral("hidraw*")},
@@ -79,8 +275,9 @@ QList<SysfsHidrawEntry> scanSysfsHidraw()
         if (!mfg.isEmpty() && !prod.startsWith(mfg, Qt::CaseInsensitive))
             prod = mfg + QStringLiteral(" ") + prod;
 
-        SysfsHidrawEntry entry;
-        entry.hidrawNode      = QStringLiteral("/dev/") + name;
+        HidDeviceEntry entry;
+        entry.path            = QStringLiteral("/dev/") + name;
+        entry.inputPath       = entry.path;
         entry.usbDirPath      = usbDir;
         entry.productName     = prod;
         entry.vid             = vid;
@@ -90,6 +287,21 @@ QList<SysfsHidrawEntry> scanSysfsHidraw()
     }
 
     return entries;
+}
+#endif
+
+QString inputPathForConfigPath(const QString &configPath)
+{
+    for (const HidDeviceEntry &entry : scanHidDevices()) {
+#if defined(Q_OS_WIN)
+        const bool matches = entry.path.compare(configPath, Qt::CaseInsensitive) == 0;
+#else
+        const bool matches = entry.path == configPath;
+#endif
+        if (matches)
+            return entry.inputPath;
+    }
+    return {};
 }
 
 } // namespace
@@ -112,9 +324,9 @@ AttackSharkDevice::~AttackSharkDevice()
 QList<DeviceInfo> AttackSharkDevice::enumerateDevices(bool allHidDevices)
 {
     QList<DeviceInfo> result;
-    const QList<SysfsHidrawEntry> sysEntries = scanSysfsHidraw();
+    const QList<HidDeviceEntry> entries = scanHidDevices();
 
-    for (const SysfsHidrawEntry &e : sysEntries) {
+    for (const HidDeviceEntry &e : entries) {
         const bool isAttackShark = isAttackSharkDevice(e.vid, e.pid);
 
         if (!allHidDevices) {
@@ -127,8 +339,7 @@ QList<DeviceInfo> AttackSharkDevice::enumerateDevices(bool allHidDevices)
         }
 
         DeviceInfo info;
-        info.path       = e.hidrawNode;
-        info.hidrawPath = e.hidrawNode;
+        info.path       = e.path;
         info.vid        = e.vid;
         info.pid        = e.pid;
         info.isWired    = (e.vid == kVendorId && isWiredPid(e.pid));
@@ -153,73 +364,91 @@ QString AttackSharkDevice::findDefaultDevicePath()
     // Prioritize Wired mode if plugged in (since the mouse turns off its 2.4G radio when charging via USB)
     for (const DeviceInfo &d : devices) {
         if (d.isWired)
-            return d.hidrawPath;
+            return d.path;
     }
     for (const DeviceInfo &d : devices) {
         if (!d.isWired)
-            return d.hidrawPath;
+            return d.path;
     }
     return {};
 }
 
-QString AttackSharkDevice::resolveConfigHidrawPath(const QString &devicePath, bool *isWiredOut)
+QString AttackSharkDevice::resolveConfigDevicePath(const QString &devicePath, bool *isWiredOut)
 {
-    const QList<SysfsHidrawEntry> sysEntries = scanSysfsHidraw();
+    const QList<HidDeviceEntry> entries = scanHidDevices();
 
     // Check if an Attack Shark X11 Wired connection is currently active.
     // When the USB charging cable is plugged in, the mouse switches to Wired USB mode (1d57:fa61)
     // and stops talking to the 2.4G wireless dongle (1d57:fa60), even if the dongle stays plugged in.
-    QString activeWiredHidraw;
-    QString activeWirelessHidraw;
-    for (const SysfsHidrawEntry &e : sysEntries) {
+    QString activeWiredPath;
+    QString activeWirelessPath;
+    for (const HidDeviceEntry &e : entries) {
         if (e.vid == kVendorId && e.interfaceNumber == kConfigInterface) {
-            if (isWiredPid(e.pid) && activeWiredHidraw.isEmpty()) {
-                activeWiredHidraw = e.hidrawNode;
-            } else if (e.pid == kProductIdWireless && activeWirelessHidraw.isEmpty()) {
-                activeWirelessHidraw = e.hidrawNode;
+            if (isWiredPid(e.pid) && activeWiredPath.isEmpty()) {
+                activeWiredPath = e.path;
+            } else if (e.pid == kProductIdWireless && activeWirelessPath.isEmpty()) {
+                activeWirelessPath = e.path;
             }
         }
     }
 
+#if defined(Q_OS_WIN)
+    for (const HidDeviceEntry &e : entries) {
+        if (e.path.compare(devicePath, Qt::CaseInsensitive) != 0)
+            continue;
+        if (isAttackSharkDevice(e.vid, e.pid) && !activeWiredPath.isEmpty()) {
+            if (isWiredOut)
+                *isWiredOut = true;
+            return activeWiredPath;
+        }
+        if (e.interfaceNumber == kConfigInterface) {
+            if (isWiredOut)
+                *isWiredOut = e.vid == kVendorId && isWiredPid(e.pid);
+            return e.path;
+        }
+        break;
+    }
+#else
     // 1. If devicePath is a specific /dev/hidraw* node, inspect what device it belongs to
     if (devicePath.startsWith(QStringLiteral("/dev/hidraw"))) {
-        for (const SysfsHidrawEntry &e : sysEntries) {
-            if (e.hidrawNode == devicePath) {
+        for (const HidDeviceEntry &e : entries) {
+            if (e.path == devicePath) {
                 // If the user/settings selected an Attack Shark X11 (e.g. wireless dongle),
                 // but the mouse is currently plugged in via USB cable, prioritize the active wired node!
-                if (isAttackSharkDevice(e.vid, e.pid) && !activeWiredHidraw.isEmpty()) {
+                if (isAttackSharkDevice(e.vid, e.pid) && !activeWiredPath.isEmpty()) {
                     if (isWiredOut)
                         *isWiredOut = true;
-                    return activeWiredHidraw;
+                    return activeWiredPath;
                 }
                 if (e.interfaceNumber == kConfigInterface) {
                     if (isWiredOut)
                         *isWiredOut = (e.vid == kVendorId && isWiredPid(e.pid));
-                    return e.hidrawNode;
+                    return e.path;
                 }
                 // Find sibling Interface 2 on the same USB device
-                for (const SysfsHidrawEntry &sibling : sysEntries) {
+                for (const HidDeviceEntry &sibling : entries) {
                     if (sibling.usbDirPath == e.usbDirPath && sibling.interfaceNumber == kConfigInterface) {
                         if (isWiredOut)
                             *isWiredOut = (sibling.vid == kVendorId && isWiredPid(sibling.pid));
-                        return sibling.hidrawNode;
+                        return sibling.path;
                     }
                 }
                 break;
             }
         }
     }
+#endif
 
     // 2. Fallback / auto-priority: Wired Attack Shark X11 first, then 2.4G Wireless Attack Shark X11
-    if (!activeWiredHidraw.isEmpty()) {
+    if (!activeWiredPath.isEmpty()) {
         if (isWiredOut)
             *isWiredOut = true;
-        return activeWiredHidraw;
+        return activeWiredPath;
     }
-    if (!activeWirelessHidraw.isEmpty()) {
+    if (!activeWirelessPath.isEmpty()) {
         if (isWiredOut)
             *isWiredOut = false;
-        return activeWirelessHidraw;
+        return activeWirelessPath;
     }
 
     return {};
@@ -230,25 +459,92 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
     closeDevice();
 
     bool wired = false;
-    const QString hidraw = resolveConfigHidrawPath(devicePath, &wired);
-    if (hidraw.isEmpty())
+    const QString interfacePath = resolveConfigDevicePath(devicePath, &wired);
+    if (interfacePath.isEmpty())
         return false;
 
-    int fd = ::open(hidraw.toUtf8().constData(), O_RDWR | O_NONBLOCK);
+#if defined(Q_OS_WIN)
+    const QString inputPath = inputPathForConfigPath(interfacePath);
+    if (inputPath.isEmpty())
+        return false;
+
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG"))
+        qInfo().noquote() << "HID input interface" << inputPath;
+
+    auto state = std::make_unique<WindowsReadState>();
+    state->readHandle = CreateFileW(
+        reinterpret_cast<LPCWSTR>(inputPath.utf16()), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OVERLAPPED, nullptr);
+    if (state->readHandle == INVALID_HANDLE_VALUE)
+        return false;
+
+    state->featureHandle = CreateFileW(
+        reinterpret_cast<LPCWSTR>(interfacePath.utf16()), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (state->featureHandle == INVALID_HANDLE_VALUE)
+        return false;
+
+    PHIDP_PREPARSED_DATA preparsedData = nullptr;
+    if (!HidD_GetPreparsedData(state->featureHandle, &preparsedData))
+        return false;
+    HIDP_CAPS capabilities {};
+    if (HidP_GetCaps(preparsedData, &capabilities) != HIDP_STATUS_SUCCESS) {
+        HidD_FreePreparsedData(preparsedData);
+        return false;
+    }
+    state->featureReportLength = capabilities.FeatureReportByteLength;
+    HidD_FreePreparsedData(preparsedData);
+    if (state->featureReportLength == 0)
+        return false;
+
+    preparsedData = nullptr;
+    if (!HidD_GetPreparsedData(state->readHandle, &preparsedData))
+        return false;
+    capabilities = {};
+    if (HidP_GetCaps(preparsedData, &capabilities) != HIDP_STATUS_SUCCESS) {
+        HidD_FreePreparsedData(preparsedData);
+        return false;
+    }
+    state->buffer.resize(capabilities.InputReportByteLength);
+    HidD_FreePreparsedData(preparsedData);
+    if (state->buffer.empty())
+        return false;
+
+    state->readEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!state->readEvent)
+        return false;
+    state->overlapped.hEvent = state->readEvent;
+    state->notifier = new QWinEventNotifier(state->readEvent, this);
+    connect(state->notifier, &QWinEventNotifier::activated, this,
+            [this](HANDLE) { onWindowsReadReady(); });
+    m_windows = std::move(state);
+#else
+    int fd = ::open(interfacePath.toUtf8().constData(), O_RDWR | O_NONBLOCK);
     if (fd < 0) {
-        fd = ::open(hidraw.toUtf8().constData(), O_RDONLY | O_NONBLOCK);
+        fd = ::open(interfacePath.toUtf8().constData(), O_RDONLY | O_NONBLOCK);
         if (fd < 0)
             return false;
     }
+#endif
 
     m_devicePath = devicePath;
-    m_hidrawPath = hidraw;
-    m_fd         = fd;
+    m_interfacePath = interfacePath;
     m_isWired    = wired;
+    m_connected  = true;
 
+#if defined(Q_OS_WIN)
+    if (!startWindowsRead()) {
+        closeDevice();
+        return false;
+    }
+#else
+    m_fd = fd;
     m_readNotifier = new QSocketNotifier(m_fd, QSocketNotifier::Read, this);
     connect(m_readNotifier, &QSocketNotifier::activated,
-            this, &AttackSharkDevice::onHidrawReadyRead);
+            this, &AttackSharkDevice::onDeviceReadyRead);
+#endif
 
     if (m_isWired) {
         // In Wired USB mode, the mouse is charging via cable
@@ -259,15 +555,18 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
         emit batteryStatusChanged(m_lastBattery);
     }
 
-    emit connectionModeChanged(m_isWired, m_hidrawPath);
+    emit connectionModeChanged(m_isWired, m_interfacePath);
 
     // Drain any buffered reports immediately
-    onHidrawReadyRead();
+    onDeviceReadyRead();
     return true;
 }
 
 void AttackSharkDevice::closeDevice()
 {
+#if defined(Q_OS_WIN)
+    m_windows.reset();
+#else
     if (m_readNotifier) {
         m_readNotifier->setEnabled(false);
         m_readNotifier->deleteLater();
@@ -277,17 +576,19 @@ void AttackSharkDevice::closeDevice()
         ::close(m_fd);
         m_fd = -1;
     }
-    m_hidrawPath.clear();
+#endif
+    m_connected = false;
+    m_interfacePath.clear();
     m_isWired = false;
 }
 
 void AttackSharkDevice::checkHotplugTransition()
 {
     bool preferredWired = false;
-    const QString preferredHidraw = resolveConfigHidrawPath(m_devicePath, &preferredWired);
+    const QString preferredPath = resolveConfigDevicePath(m_devicePath, &preferredWired);
 
-    if (preferredHidraw.isEmpty()) {
-        if (m_fd >= 0) {
+    if (preferredPath.isEmpty()) {
+        if (m_connected) {
             closeDevice();
             emit deviceDisconnected();
         }
@@ -296,14 +597,22 @@ void AttackSharkDevice::checkHotplugTransition()
 
     // Automatically switch between Wired Charging mode (1d57:fa61) and 2.4G Wireless mode (1d57:fa60)
     // when the user plugs in or unplugs the USB cable
-    if (m_fd < 0 || preferredHidraw != m_hidrawPath || preferredWired != m_isWired) {
+    bool pathChanged = preferredPath != m_interfacePath;
+#if defined(Q_OS_WIN)
+    pathChanged = preferredPath.compare(m_interfacePath, Qt::CaseInsensitive) != 0;
+#endif
+    if (!m_connected || pathChanged || preferredWired != m_isWired) {
         const QString savedPath = m_devicePath;
         openDevice(savedPath);
     }
 }
 
-void AttackSharkDevice::onHidrawReadyRead()
+void AttackSharkDevice::onDeviceReadyRead()
 {
+#if defined(Q_OS_WIN)
+    if (m_windows && WaitForSingleObject(m_windows->readEvent, 0) == WAIT_OBJECT_0)
+        onWindowsReadReady();
+#else
     if (m_fd < 0)
         return;
 
@@ -311,7 +620,7 @@ void AttackSharkDevice::onHidrawReadyRead()
     while (true) {
         const ssize_t n = ::read(m_fd, buf, sizeof(buf));
         if (n > 0) {
-            parseIncomingReport(buf, n);
+            parseIncomingReport(buf, static_cast<int>(n));
         } else {
             if (n < 0 && (errno == ENODEV || errno == EIO || errno == EBADF)) {
                 closeDevice();
@@ -320,10 +629,61 @@ void AttackSharkDevice::onHidrawReadyRead()
             break;
         }
     }
+#endif
 }
 
-void AttackSharkDevice::parseIncomingReport(const uint8_t *buf, ssize_t length)
+ #if defined(Q_OS_WIN)
+bool AttackSharkDevice::startWindowsRead()
 {
+    if (!m_windows || m_windows->readHandle == INVALID_HANDLE_VALUE)
+        return false;
+
+    ResetEvent(m_windows->readEvent);
+    m_windows->overlapped = {};
+    m_windows->overlapped.hEvent = m_windows->readEvent;
+
+    if (ReadFile(m_windows->readHandle, m_windows->buffer.data(),
+                 static_cast<DWORD>(m_windows->buffer.size()), nullptr,
+                 &m_windows->overlapped))
+        return true;
+
+    return GetLastError() == ERROR_IO_PENDING;
+}
+
+void AttackSharkDevice::onWindowsReadReady()
+{
+    if (!m_connected || !m_windows)
+        return;
+
+    m_windows->notifier->setEnabled(false);
+    DWORD bytesRead = 0;
+    if (!GetOverlappedResult(m_windows->readHandle, &m_windows->overlapped,
+                             &bytesRead, FALSE)) {
+        closeDevice();
+        emit deviceDisconnected();
+        return;
+    }
+
+    ResetEvent(m_windows->readEvent);
+    if (bytesRead > 0)
+        parseIncomingReport(m_windows->buffer.data(), static_cast<int>(bytesRead));
+
+    if (!startWindowsRead()) {
+        closeDevice();
+        emit deviceDisconnected();
+        return;
+    }
+    m_windows->notifier->setEnabled(true);
+}
+#endif
+
+void AttackSharkDevice::parseIncomingReport(const uint8_t *buf, int length)
+{
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG")) {
+        qInfo().noquote() << "RX report"
+                          << QByteArray(reinterpret_cast<const char *>(buf), length).toHex(' ');
+    }
+
     // Attack Shark X11 wireless packet handling on Interface 2:
     // 1. DPI Stage Switch Notification from physical mouse button:
     // Signature: [0x03, 0x10, 0x10, <stage 1-based>, 0x00]
@@ -338,8 +698,9 @@ void AttackSharkDevice::parseIncomingReport(const uint8_t *buf, ssize_t length)
     }
 
     // 1b. Command acknowledgement from the firmware:
-    // Signature: [0x03, 0x10, 0x50, <status 0=ok>, <reportId>]
-    if (length >= 5 && buf[0] == 0x03 && buf[1] == 0x10 && buf[2] == 0x50) {
+    // Signature: [0x03, 0x10 or 0x55, 0x50, <status 0=ok>, <reportId>]
+    if (length >= 5 && buf[0] == 0x03 && (buf[1] == 0x10 || buf[1] == 0x55)
+        && buf[2] == 0x50) {
         emit commandAcknowledged(static_cast<int>(buf[4]), buf[3] == 0x00);
     }
 
@@ -371,10 +732,10 @@ BatteryStatus AttackSharkDevice::pollBatteryOnce(int timeoutMs)
     // Check if wired/wireless mode changed first
     checkHotplugTransition();
 
-    if (m_fd < 0)
+    if (!m_connected)
         return m_lastBattery;
 
-    onHidrawReadyRead();
+    onDeviceReadyRead();
     if (m_isWired) {
         m_lastBattery.isCharging = true;
         return m_lastBattery;
@@ -383,14 +744,24 @@ BatteryStatus AttackSharkDevice::pollBatteryOnce(int timeoutMs)
     if (m_lastBattery.percentage >= 0)
         return m_lastBattery;
 
+#if defined(Q_OS_WIN)
+    QEventLoop waitLoop;
+    const QMetaObject::Connection connection = connect(
+        this, &AttackSharkDevice::batteryStatusChanged, &waitLoop,
+        [&waitLoop](const BatteryStatus &) { waitLoop.quit(); });
+    QTimer::singleShot(std::max(timeoutMs, 0), &waitLoop, &QEventLoop::quit);
+    waitLoop.exec();
+    disconnect(connection);
+#else
     struct pollfd pfd {};
     pfd.fd     = m_fd;
     pfd.events = POLLIN;
 
     const int rc = ::poll(&pfd, 1, timeoutMs);
     if (rc > 0 && (pfd.revents & POLLIN)) {
-        onHidrawReadyRead();
+        onDeviceReadyRead();
     }
+#endif
 
     return m_lastBattery;
 }
@@ -400,22 +771,103 @@ bool AttackSharkDevice::sendFeatureReport(const uint8_t *data, size_t length, QS
     // Ensure we are targeting the active interface (e.g. Wired if plugged in via USB)
     checkHotplugTransition();
 
-    int targetFd = m_fd;
+#if defined(Q_OS_WIN)
+    HANDLE targetHandle = INVALID_HANDLE_VALUE;
+    USHORT reportLength = 0;
     bool tempOpened = false;
 
-    if (targetFd < 0) {
-        const QString hidraw = m_hidrawPath.isEmpty()
-            ? resolveConfigHidrawPath(m_devicePath)
-            : m_hidrawPath;
-        if (hidraw.isEmpty()) {
+    if (m_windows && m_connected
+        && m_windows->featureHandle != INVALID_HANDLE_VALUE) {
+        targetHandle = m_windows->featureHandle;
+        reportLength = m_windows->featureReportLength;
+    } else {
+        const QString interfacePath = m_interfacePath.isEmpty()
+            ? resolveConfigDevicePath(m_devicePath)
+            : m_interfacePath;
+        if (interfacePath.isEmpty()) {
             if (errorMessage)
                 *errorMessage = QStringLiteral("Attack Shark X11 configuration interface not found.");
             return false;
         }
-        targetFd = ::open(hidraw.toUtf8().constData(), O_RDWR | O_NONBLOCK);
+
+        targetHandle = CreateFileW(
+            reinterpret_cast<LPCWSTR>(interfacePath.utf16()), GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (targetHandle == INVALID_HANDLE_VALUE) {
+            if (errorMessage) {
+                *errorMessage = QStringLiteral("Cannot open HID interface (Windows error %1).")
+                    .arg(GetLastError());
+            }
+            return false;
+        }
+        tempOpened = true;
+
+        PHIDP_PREPARSED_DATA preparsedData = nullptr;
+        if (HidD_GetPreparsedData(targetHandle, &preparsedData)) {
+            HIDP_CAPS capabilities {};
+            if (HidP_GetCaps(preparsedData, &capabilities) == HIDP_STATUS_SUCCESS)
+                reportLength = capabilities.FeatureReportByteLength;
+            HidD_FreePreparsedData(preparsedData);
+        }
+    }
+
+    if (reportLength == 0 || length > reportLength) {
+        if (tempOpened)
+            CloseHandle(targetHandle);
+        if (errorMessage) {
+            if (reportLength == 0) {
+                *errorMessage = QStringLiteral("The HID collection does not expose Feature Reports.");
+            } else {
+                *errorMessage = QStringLiteral("Feature Report 0x%1 is %2 bytes, but the HID collection supports at most %3 bytes.")
+                    .arg(static_cast<unsigned int>(data[0]))
+                    .arg(static_cast<qulonglong>(length))
+                    .arg(reportLength);
+            }
+        }
+        return false;
+    }
+
+    std::vector<uint8_t> buffer(reportLength, 0);
+    std::memcpy(buffer.data(), data, length);
+    SetLastError(ERROR_SUCCESS);
+    const bool success = HidD_SetFeature(targetHandle, buffer.data(), reportLength);
+    const DWORD lastError = GetLastError();
+
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG")) {
+        qInfo().noquote() << "TX report"
+                          << QByteArray(reinterpret_cast<const char *>(data), static_cast<int>(length)).toHex(' ')
+                          << "ok=" << success;
+    }
+
+    if (tempOpened)
+        CloseHandle(targetHandle);
+
+    if (!success) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("HidD_SetFeature failed (Windows error %1).")
+                .arg(lastError);
+        }
+        return false;
+    }
+    return true;
+#else
+    int targetFd = m_fd;
+    bool tempOpened = false;
+
+    if (targetFd < 0) {
+        const QString interfacePath = m_interfacePath.isEmpty()
+            ? resolveConfigDevicePath(m_devicePath)
+            : m_interfacePath;
+        if (interfacePath.isEmpty()) {
+            if (errorMessage)
+                *errorMessage = QStringLiteral("Attack Shark X11 configuration interface not found.");
+            return false;
+        }
+        targetFd = ::open(interfacePath.toUtf8().constData(), O_RDWR | O_NONBLOCK);
         if (targetFd < 0) {
             if (errorMessage)
-                *errorMessage = QStringLiteral("Cannot open %1: %2").arg(hidraw, QString::fromLocal8Bit(std::strerror(errno)));
+                *errorMessage = QStringLiteral("Cannot open %1: %2").arg(interfacePath, QString::fromLocal8Bit(std::strerror(errno)));
             return false;
         }
         tempOpened = true;
@@ -443,6 +895,7 @@ bool AttackSharkDevice::sendFeatureReport(const uint8_t *data, size_t length, QS
     }
 
     return true;
+#endif
 }
 
 void AttackSharkDevice::buildPollingReport(PollingRate rate, uint8_t out[9])
@@ -593,7 +1046,72 @@ void AttackSharkDevice::buildDpiAndSensorReport(const MouseConfig &config, uint8
     std::memcpy(out, report, sizeof(report));
 }
 
+bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
+    const uint8_t *data, size_t length, QString *errorMessage)
+{
+    if (length == 0) {
+        if (errorMessage)
+            *errorMessage = QStringLiteral("Cannot wait for acknowledgement of an empty Feature Report.");
+        return false;
+    }
+
+    onDeviceReadyRead();
+
+    const int reportId = static_cast<int>(data[0]);
+    bool receivedAck = false;
+    bool ackSucceeded = false;
+    QEventLoop waitLoop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+
+    const QMetaObject::Connection ackConnection = connect(
+        this, &AttackSharkDevice::commandAcknowledged, &waitLoop,
+        [&waitLoop, reportId, &receivedAck, &ackSucceeded](int acknowledgedReportId, bool ok) {
+            if (acknowledgedReportId != reportId)
+                return;
+            receivedAck = true;
+            ackSucceeded = ok;
+            waitLoop.quit();
+        });
+
+    if (!sendFeatureReport(data, length, errorMessage)) {
+        disconnect(ackConnection);
+        return false;
+    }
+
+    connect(&timeout, &QTimer::timeout, &waitLoop, &QEventLoop::quit);
+    timeout.start(kCommandAckTimeoutMs);
+    waitLoop.exec();
+    disconnect(ackConnection);
+
+    if (!receivedAck) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral(
+                "The device did not acknowledge Feature Report 0x%1. The HID write was accepted, "
+                "but the configuration was not confirmed.")
+                .arg(reportId, 2, 16, QLatin1Char('0'));
+        }
+        return false;
+    }
+
+    if (!ackSucceeded) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("The device rejected Feature Report 0x%1.")
+                .arg(reportId, 2, 16, QLatin1Char('0'));
+        }
+        return false;
+    }
+
+    return true;
+}
+
 bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *errorMessage)
+{
+    return applyConfiguration(config, kAllConfigurationParts, errorMessage);
+}
+
+bool AttackSharkDevice::applyConfiguration(
+    const MouseConfig &config, ConfigurationParts parts, QString *errorMessage)
 {
     if (!config.isValid()) {
         if (errorMessage)
@@ -601,40 +1119,45 @@ bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *e
         return false;
     }
 
-    // 1. Send DPI & Sensor Report first (Report 0x04)
-    uint8_t dpiReport[56];
-    buildDpiAndSensorReport(config, dpiReport);
-    if (!sendFeatureReport(dpiReport, sizeof(dpiReport), errorMessage))
-        return false;
+    bool sentReport = false;
+    const auto waitBeforeNextReport = [&sentReport]() {
+        if (sentReport)
+            waitForInterReportDelay();
+        sentReport = true;
+    };
 
-    QThread::msleep(kInterReportDelayMs);
+    if (includesConfigurationPart(parts, ConfigurationPart::DpiAndSensor)) {
+        uint8_t dpiReport[56];
+        buildDpiAndSensorReport(config, dpiReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
+            return false;
+    }
 
-    // 2. Send LED, Sleep & Debounce Report second (Report 0x05)
-    // Sending this after Report 0x04 ensures the mouse applies the user's chosen lighting mode
-    // rather than staying stuck on the DPI stage indicator.
-    uint8_t colorReport[15];
-    buildColorAndPowerReport(config, colorReport);
-    if (!sendFeatureReport(colorReport, sizeof(colorReport), errorMessage))
-        return false;
+    if (includesConfigurationPart(parts, ConfigurationPart::ColorAndPower)) {
+        uint8_t colorReport[15];
+        buildColorAndPowerReport(config, colorReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
+            return false;
+    }
 
-    QThread::msleep(kInterReportDelayMs);
+    if (includesConfigurationPart(parts, ConfigurationPart::PollingRate)) {
+        uint8_t pollingReport[9];
+        buildPollingReport(config.pollingRate, pollingReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(pollingReport, sizeof(pollingReport), errorMessage))
+            return false;
+    }
 
-    // 3. Send Polling Rate Report third (Report 0x06)
-    uint8_t pollingReport[9];
-    buildPollingReport(config.pollingRate, pollingReport);
-    if (!sendFeatureReport(pollingReport, sizeof(pollingReport), errorMessage))
-        return false;
+    if (includesConfigurationPart(parts, ConfigurationPart::ButtonMapping)) {
+        uint8_t buttonReport[59];
+        buildDefaultButtonMappingReport(buttonReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(buttonReport, sizeof(buttonReport), errorMessage))
+            return false;
+    }
 
-    QThread::msleep(kInterReportDelayMs);
-
-    // 4. Restore the default button mapping (Report 0x08); the firmware can lose it after the reports above
-    uint8_t buttonReport[59];
-    buildDefaultButtonMappingReport(buttonReport);
-    if (!sendFeatureReport(buttonReport, sizeof(buttonReport), errorMessage))
-        return false;
-
-    // Drain ACK reports
-    onHidrawReadyRead();
     return true;
 }
 
@@ -642,8 +1165,8 @@ bool AttackSharkDevice::sendColorReport(const MouseConfig &config, QString *erro
 {
     uint8_t colorReport[15];
     buildColorAndPowerReport(config, colorReport);
-    const bool ok = sendFeatureReport(colorReport, sizeof(colorReport), errorMessage);
-    onHidrawReadyRead();
+    const bool ok = sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage);
+    onDeviceReadyRead();
     return ok;
 }
 

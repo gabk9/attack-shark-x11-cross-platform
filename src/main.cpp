@@ -22,8 +22,8 @@ void applyDarkTheme(QApplication &app)
     palette.setColor(QPalette::WindowText, text);
     palette.setColor(QPalette::Base, base);
     palette.setColor(QPalette::AlternateBase, button);
-    palette.setColor(QPalette::ToolTipBase, text);
-    palette.setColor(QPalette::ToolTipText, window);
+    palette.setColor(QPalette::ToolTipBase, base);
+    palette.setColor(QPalette::ToolTipText, text);
     palette.setColor(QPalette::Text, text);
     palette.setColor(QPalette::Button, button);
     palette.setColor(QPalette::ButtonText, text);
@@ -35,6 +35,15 @@ void applyDarkTheme(QApplication &app)
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled);
 
     app.setPalette(palette);
+    app.setStyleSheet(QStringLiteral(
+        "QToolTip {"
+        " color: #f2f2f2;"
+        " background-color: #252525;"
+        " border: 1px solid #49515b;"
+        " border-radius: 4px;"
+        " padding: 5px 7px;"
+        " max-width: 520px;"
+        "}"));
 }
 
 } // namespace

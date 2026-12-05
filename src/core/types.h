@@ -44,6 +44,31 @@ enum class ColorMode : int {
     BreathingDpi   = 6  // 0x60: Breathing DPI (breathing color per active DPI stage)
 };
 
+enum class ConfigurationPart : uint8_t {
+    DpiAndSensor = 0x01,
+    ColorAndPower = 0x02,
+    PollingRate = 0x04,
+    ButtonMapping = 0x08
+};
+
+using ConfigurationParts = uint8_t;
+
+constexpr ConfigurationParts configurationPart(ConfigurationPart part)
+{
+    return static_cast<ConfigurationParts>(part);
+}
+
+constexpr bool includesConfigurationPart(ConfigurationParts parts, ConfigurationPart part)
+{
+    return (parts & configurationPart(part)) != 0;
+}
+
+inline constexpr ConfigurationParts kAllConfigurationParts =
+    configurationPart(ConfigurationPart::DpiAndSensor)
+    | configurationPart(ConfigurationPart::ColorAndPower)
+    | configurationPart(ConfigurationPart::PollingRate)
+    | configurationPart(ConfigurationPart::ButtonMapping);
+
 struct DpiMapEntry {
     int dpi;
     uint8_t code;
@@ -200,8 +225,7 @@ struct BatteryStatus {
 };
 
 struct DeviceInfo {
-    QString path;       // e.g. /dev/hidraw7 or /dev/hidraw18
-    QString hidrawPath; // e.g. /dev/hidraw7 (Interface 2 for config/telemetry)
+    QString path; // Platform-specific HID device path
     QString name;
     uint16_t vid = 0;
     uint16_t pid = 0;

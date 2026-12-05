@@ -4,9 +4,11 @@
 #include "core/profile_store.h"
 
 #include <QCloseEvent>
+#if defined(Q_OS_LINUX)
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
+#endif
 #include <QColorDialog>
 #include <QAction>
 #include <QIcon>
@@ -21,10 +23,20 @@ namespace {
 constexpr auto kSettingsOrg = "AttackShark";
 constexpr auto kSettingsApp = "X11";
 constexpr int kAutoApplyDebounceMs = 350;
+constexpr int kDpiAutoApplyDebounceMs = 50;
 constexpr int kLowBatteryThreshold = 20;
 constexpr int kCriticalBatteryThreshold = 5;
 constexpr int kLowBatteryTimeoutMs = 10000;
 constexpr int kNoBatteryAlert = std::numeric_limits<int>::max();
+QString deviceTagHtml()
+{
+    return QStringLiteral("<span style='color:#74c0fc; text-decoration:underline;'>Device</span>");
+}
+#if defined(Q_OS_WIN)
+constexpr bool kDefaultMinimizeToTray = false;
+#else
+constexpr bool kDefaultMinimizeToTray = true;
+#endif
 } // namespace
 
 atsx11::atsx11(QWidget *parent)
@@ -33,7 +45,11 @@ atsx11::atsx11(QWidget *parent)
     , m_device(this)
 {
     ui->setupUi(this);
+#if defined(Q_OS_WIN)
+    setWindowIcon(QIcon(QStringLiteral(":/images/shark.ico")));
+#else
     setWindowIcon(QIcon(QStringLiteral(":/images/packaging/icons/attackshark-x11.png")));
+#endif
     ui->btn_settings->setIcon(QIcon(QStringLiteral(":/images/assets/wgear.png")));
     ui->lbl_isCharging->setPixmap(QPixmap());
 
@@ -44,9 +60,23 @@ atsx11::atsx11(QWidget *parent)
     m_dpiLedRestoreTimer = new QTimer(this);
     m_dpiLedRestoreTimer->setSingleShot(true);
     connect(m_dpiLedRestoreTimer, &QTimer::timeout, this, [this]() {
+        if (m_applyInProgress) {
+            m_dpiLedRestoreTimer->start(kAutoApplyDebounceMs);
+            return;
+        }
         const attackshark::MouseConfig cfg = collectUiConfig();
         if (cfg.colorMode != attackshark::ColorMode::StaticDpi) {
-            m_device.sendColorReport(cfg);
+            m_applyInProgress = true;
+            QString errorMessage;
+            const bool ok = m_device.sendColorReport(cfg, &errorMessage);
+            m_applyInProgress = false;
+            if (!ok) {
+                setDebugStatus(
+                    QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>")
+                        .arg(errorMessage),
+                    m_device.currentInterfacePath());
+            }
+            schedulePendingApply();
         }
     });
 
@@ -68,25 +98,25 @@ atsx11::atsx11(QWidget *parent)
     for (int i = 0; i < attackshark::kDpiStagesCount; ++i) {
         connect(m_stageRadios[i], &QRadioButton::toggled, this, [this](bool checked) {
             if (checked)
-                onUserSettingChanged(true);
+                onUserSettingChanged(false, attackshark::ConfigurationPart::DpiAndSensor);
         });
         connect(m_stageSpins[i], &QSpinBox::valueChanged, this, [this]() {
-            onUserSettingChanged(false);
+            onUserSettingChanged(false, attackshark::ConfigurationPart::DpiAndSensor);
         });
     }
 
     connect(ui->cbox_pollingrate, &QComboBox::currentIndexChanged, this, [this]() {
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::PollingRate);
     });
     connect(ui->cbox_colormodes, &QComboBox::currentIndexChanged, this, [this]() {
         updateLedColorButton();
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::ColorAndPower);
     });
     connect(ui->chbox_anglesnap, &QCheckBox::toggled, this, [this]() {
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
     });
     connect(ui->chbox_rippleCTRL, &QCheckBox::toggled, this, [this]() {
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
     });
 
     connect(&m_device, &attackshark::AttackSharkDevice::batteryStatusChanged,
@@ -112,9 +142,25 @@ atsx11::~atsx11()
     delete ui;
 }
 
+void atsx11::setDebugStatus(const QString &message, const QString &devicePath)
+{
+    ui->lbl_debug->setText(message);
+    const QString toolTip = devicePath.isEmpty()
+        ? QString()
+        : QStringLiteral(
+              "<div style='max-width:500px;'>"
+              "<span style='color:#74c0fc; font-weight:bold;'>Device path</span><br/>"
+              "<span style='font-family:Consolas,monospace;'>%1</span>"
+              "</div>")
+              .arg(devicePath.toHtmlEscaped());
+    ui->lbl_debug->setToolTip(toolTip);
+}
+
 bool atsx11::isMinimizeToTrayEnabled() const
 {
-    return m_trayIcon && QSettings(kSettingsOrg, kSettingsApp).value(QStringLiteral("minimizeToTray"), true).toBool();
+    return m_trayIcon
+        && QSettings(kSettingsOrg, kSettingsApp)
+               .value(QStringLiteral("minimizeToTray"), kDefaultMinimizeToTray).toBool();
 }
 
 void atsx11::setupTrayIcon()
@@ -180,10 +226,11 @@ void atsx11::onHardwareDpiStageChanged(int stageIndex)
     saveSettings();
 
     const int activeDpi = m_stageSpins[stageIndex]->value();
-    ui->lbl_debug->setText(
+    setDebugStatus(
         QStringLiteral("<span style='color:#51cf66; font-weight:bold;'>\u26A1 DPI Switch: Stage %1 (%2 DPI)</span>")
             .arg(stageIndex + 1)
-            .arg(activeDpi));
+            .arg(activeDpi),
+        m_device.currentInterfacePath());
 
     // When the physical DPI button is pressed on the mouse, the firmware autonomously
     // turns the LED to the stage indicator color.
@@ -196,7 +243,7 @@ void atsx11::onHardwareDpiStageChanged(int stageIndex)
     }
 }
 
-void atsx11::onUserSettingChanged(bool immediate)
+void atsx11::onUserSettingChanged(bool immediate, attackshark::ConfigurationPart part)
 {
     if (m_isLoadingSettings || m_isHardwareUpdating)
         return;
@@ -207,12 +254,20 @@ void atsx11::onUserSettingChanged(bool immediate)
     if (!m_device.isConnected())
         return;
 
+    m_pendingAutoApplyParts |= attackshark::configurationPart(part);
+
     if (immediate) {
         if (m_autoApplyTimer->isActive())
             m_autoApplyTimer->stop();
         performAutoApply();
     } else {
-        m_autoApplyTimer->start(kAutoApplyDebounceMs);
+        const bool dpiOnly =
+            includesConfigurationPart(m_pendingAutoApplyParts, attackshark::ConfigurationPart::DpiAndSensor)
+            && m_pendingAutoApplyParts
+                == attackshark::configurationPart(attackshark::ConfigurationPart::DpiAndSensor);
+        m_autoApplyTimer->start(dpiOnly
+            ? kDpiAutoApplyDebounceMs
+            : kAutoApplyDebounceMs);
     }
 }
 
@@ -220,21 +275,44 @@ void atsx11::performAutoApply()
 {
     if (m_isLoadingSettings || m_isHardwareUpdating || !m_device.isConnected())
         return;
+    if (m_applyInProgress || m_pendingAutoApplyParts == 0)
+        return;
 
+    const attackshark::ConfigurationParts parts = m_pendingAutoApplyParts;
+    m_pendingAutoApplyParts = 0;
+    m_applyInProgress = true;
     const attackshark::MouseConfig cfg = collectUiConfig();
     QString errMsg;
-    const bool ok = m_device.applyConfiguration(cfg, &errMsg);
+    const bool ok = m_device.applyConfiguration(cfg, parts, &errMsg);
+    m_applyInProgress = false;
 
     if (ok) {
         saveSettings();
-        ui->lbl_debug->setText(
-            QStringLiteral("<span style='color:#51cf66;'>Applied to mouse (Stage %1 — %2 DPI)</span>")
+        setDebugStatus(
+            QStringLiteral("<span style='color:#51cf66;'>Applied to %1 (Stage %2 — %3 DPI)</span>")
+                .arg(deviceTagHtml())
                 .arg(cfg.activeDpiStage + 1)
-                .arg(cfg.activeDpiValue()));
+                .arg(cfg.activeDpiValue()),
+            m_device.currentInterfacePath());
     } else {
-        ui->lbl_debug->setText(
-            QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>").arg(errMsg));
+        setDebugStatus(
+            QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>").arg(errMsg),
+            m_device.currentInterfacePath());
     }
+    schedulePendingApply();
+}
+
+void atsx11::schedulePendingApply()
+{
+    if (m_pendingAutoApplyParts == 0)
+        return;
+
+    const bool dpiOnly =
+        m_pendingAutoApplyParts
+        == attackshark::configurationPart(attackshark::ConfigurationPart::DpiAndSensor);
+    m_autoApplyTimer->start(dpiOnly
+        ? kDpiAutoApplyDebounceMs
+        : kAutoApplyDebounceMs);
 }
 
 attackshark::MouseConfig atsx11::collectUiConfig() const
@@ -302,7 +380,7 @@ void atsx11::on_btn_ledColor_clicked()
     if (chosen.isValid()) {
         m_ledColor = chosen;
         updateLedColorButton();
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::ColorAndPower);
     }
 }
 
@@ -354,9 +432,10 @@ void atsx11::connectToDevice(const QString &devicePath)
         ui->lbl_batteryinfo->setEnabled(false);
         ui->pbar_batteryinfo->setEnabled(false);
         ui->lbl_isCharging->setEnabled(false);
-        ui->lbl_debug->setText(
+        setDebugStatus(
             QStringLiteral("<span style='color:#ff6b6b;'>Device not found or permission denied (%1)</span>")
-                .arg(devicePath));
+                .arg(deviceTagHtml()),
+            devicePath);
         return;
     }
 
@@ -370,19 +449,21 @@ void atsx11::connectToDevice(const QString &devicePath)
     }
 }
 
-void atsx11::onConnectionModeChanged(bool isWired, const QString &hidrawPath)
+void atsx11::onConnectionModeChanged(bool isWired, const QString &interfacePath)
 {
     ui->btn_apply->setEnabled(true);
     ui->lbl_batteryinfo->setEnabled(true);
     ui->pbar_batteryinfo->setEnabled(true);
 
     if (isWired) {
-        ui->lbl_debug->setText(
+        setDebugStatus(
             QStringLiteral("<span style='color:#51cf66;'>Connected via USB Cable (Charging) — %1</span>")
-                .arg(hidrawPath));
+                .arg(deviceTagHtml()),
+            interfacePath);
     } else {
-        ui->lbl_debug->setText(
-            QStringLiteral("Connected via 2.4G Wireless — %1").arg(hidrawPath));
+        setDebugStatus(
+            QStringLiteral("Connected via 2.4G Wireless — %1").arg(deviceTagHtml()),
+            interfacePath);
     }
 }
 
@@ -393,7 +474,7 @@ void atsx11::loadSettings()
     applyConfigToUi(attackshark::profiles::readConfig(qSettings));
 
     QString devPath = qSettings.value(QStringLiteral("devicePath")).toString();
-    const QString resolved = attackshark::AttackSharkDevice::resolveConfigHidrawPath(devPath);
+    const QString resolved = attackshark::AttackSharkDevice::resolveConfigDevicePath(devPath);
     if (!resolved.isEmpty()) {
         devPath = resolved;
     } else {
@@ -404,7 +485,7 @@ void atsx11::loadSettings()
         qSettings.setValue(QStringLiteral("devicePath"), devPath);
         connectToDevice(devPath);
     } else {
-        ui->lbl_debug->setText(QStringLiteral("No Attack Shark X11 detected. Click 'Device & Profiles' to select."));
+        setDebugStatus(QStringLiteral("No Attack Shark X11 detected. Click 'Device & Profiles' to select."));
     }
 }
 
@@ -422,31 +503,43 @@ void atsx11::on_btn_apply_clicked()
             QStringLiteral("No device connected. Open 'Device & Profiles' to select your mouse."));
         return;
     }
+    if (m_applyInProgress) {
+        m_pendingAutoApplyParts |= attackshark::kAllConfigurationParts;
+        return;
+    }
 
+    m_autoApplyTimer->stop();
+    m_pendingAutoApplyParts = 0;
     const attackshark::MouseConfig cfg = collectUiConfig();
+    m_applyInProgress = true;
     ui->btn_apply->setEnabled(false);
-    ui->lbl_debug->setText(QStringLiteral("Flashing configuration to mouse\u2026"));
+    setDebugStatus(QStringLiteral("Flashing configuration to mouse\u2026"),
+                   m_device.currentInterfacePath());
     QCoreApplication::processEvents();
 
     QString errMsg;
     const bool ok = m_device.applyConfiguration(cfg, &errMsg);
+    m_applyInProgress = false;
     ui->btn_apply->setEnabled(true);
 
     if (!ok) {
-        ui->lbl_debug->setText(
-            QStringLiteral("<span style='color:#ff6b6b;'>Error: %1</span>").arg(errMsg));
+        setDebugStatus(
+            QStringLiteral("<span style='color:#ff6b6b;'>Error: %1</span>").arg(errMsg),
+            m_device.currentInterfacePath());
         QMessageBox::warning(this, QStringLiteral("Configuration Error"),
-            QStringLiteral("Failed to apply settings to %1:\n%2")
-                .arg(m_device.currentHidrawPath(), errMsg));
+            QStringLiteral("Failed to apply settings to the selected device:\n%1").arg(errMsg));
+        schedulePendingApply();
         return;
     }
 
     saveSettings();
     updateInfoLabels();
-    ui->lbl_debug->setText(
+    setDebugStatus(
         QStringLiteral("<span style='color:#51cf66;'>Settings flashed to %1 (Active: %2 DPI)</span>")
-            .arg(m_device.currentHidrawPath())
-            .arg(cfg.activeDpiValue()));
+            .arg(deviceTagHtml())
+            .arg(cfg.activeDpiValue()),
+        m_device.currentInterfacePath());
+    schedulePendingApply();
 }
 
 void atsx11::sendLowBatteryNotification(int percentage)
@@ -455,6 +548,7 @@ void atsx11::sendLowBatteryNotification(int percentage)
     const QString title = QStringLiteral("Mouse battery at %1%").arg(percentage);
     const QString body = isCritical ? QStringLiteral("Critical! Plug in the USB cable now.")
                                     : QStringLiteral("Plug in the USB cable to charge.");
+#if defined(Q_OS_LINUX)
     const int timeoutMs = isCritical ? 0 : kLowBatteryTimeoutMs;
 
     QDBusInterface notifications(QStringLiteral("org.freedesktop.Notifications"),
@@ -469,6 +563,7 @@ void atsx11::sendLowBatteryNotification(int percentage)
         if (reply.isValid())
             return;
     }
+#endif
 
     if (m_trayIcon && m_trayIcon->isVisible())
         m_trayIcon->showMessage(title, body, QSystemTrayIcon::Warning);
@@ -478,8 +573,9 @@ void atsx11::sendLowBatteryNotification(int percentage)
 
 void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
 {
+    const bool isCharging = status.isCharging || m_device.isWiredMode();
     int alertLevel = kNoBatteryAlert;
-    if (!status.isCharging && status.percentage >= 0) {
+    if (!isCharging && status.percentage >= 0) {
         if (status.percentage <= kCriticalBatteryThreshold)
             alertLevel = kCriticalBatteryThreshold;
         else if (status.percentage <= kLowBatteryThreshold)
@@ -487,10 +583,10 @@ void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
     }
     if (alertLevel < m_lastBatteryAlertLevel)
         sendLowBatteryNotification(status.percentage);
-    if (status.isCharging || status.percentage > kLowBatteryThreshold || alertLevel < m_lastBatteryAlertLevel)
+    if (isCharging || status.percentage > kLowBatteryThreshold || alertLevel < m_lastBatteryAlertLevel)
         m_lastBatteryAlertLevel = alertLevel;
 
-    if (status.isCharging) {
+    if (isCharging) {
         ui->lbl_isCharging->setEnabled(true);
         ui->lbl_isCharging->setPixmap(QPixmap(QStringLiteral(":/images/assets/lightning.png")));
     } else {
@@ -498,32 +594,43 @@ void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
         ui->lbl_isCharging->setPixmap(QPixmap());
     }
 
-    if (status.percentage >= 0 && status.percentage <= 100) {
+    if (m_device.isWiredMode()) {
+        ui->pbar_batteryinfo->setValue(100);
+        ui->pbar_batteryinfo->setFormat(QStringLiteral("Charging (USB)"));
+        ui->lbl_batteryinfo->setText(QStringLiteral("Charging via USB \u26A1"));
+        setDebugStatus(
+            QStringLiteral("<span style='color:#51cf66;'>Connected to %1 — Charging via USB</span>")
+                .arg(deviceTagHtml()),
+            m_device.currentInterfacePath());
+    } else if (status.percentage >= 0 && status.percentage <= 100) {
         ui->pbar_batteryinfo->setValue(status.percentage);
-        if (status.isCharging) {
+        if (isCharging) {
             ui->pbar_batteryinfo->setFormat(QStringLiteral("%p% (Charging)"));
             ui->lbl_batteryinfo->setText(
                 QStringLiteral("Charging (%1%)").arg(status.percentage));
-            ui->lbl_debug->setText(
-                QStringLiteral("<span style='color:#51cf66;'>Connected (%1) — Charging (%2%)</span>")
-                    .arg(m_device.currentHidrawPath())
-                    .arg(status.percentage));
+            setDebugStatus(
+                QStringLiteral("<span style='color:#51cf66;'>Connected to %1 — Charging (%2%)</span>")
+                    .arg(deviceTagHtml())
+                    .arg(status.percentage),
+                m_device.currentInterfacePath());
         } else {
             ui->pbar_batteryinfo->setFormat(QStringLiteral("%p%"));
             ui->lbl_batteryinfo->setText(
                 QStringLiteral("Battery (%1%)").arg(status.percentage));
-            ui->lbl_debug->setText(
-                QStringLiteral("Connected (%1) — Battery: %2%")
-                    .arg(m_device.currentHidrawPath())
-                    .arg(status.percentage));
+            setDebugStatus(
+                QStringLiteral("Connected to %1 — Battery: %2%")
+                    .arg(deviceTagHtml())
+                    .arg(status.percentage),
+                m_device.currentInterfacePath());
         }
-    } else if (status.isCharging) {
+    } else if (isCharging) {
         ui->pbar_batteryinfo->setValue(100);
         ui->pbar_batteryinfo->setFormat(QStringLiteral("Charging (USB)"));
         ui->lbl_batteryinfo->setText(QStringLiteral("Charging via USB \u26A1"));
-        ui->lbl_debug->setText(
-            QStringLiteral("<span style='color:#51cf66;'>Connected (%1) — Charging via USB</span>")
-                .arg(m_device.currentHidrawPath()));
+        setDebugStatus(
+            QStringLiteral("<span style='color:#51cf66;'>Connected to %1 — Charging via USB</span>")
+                .arg(deviceTagHtml()),
+            m_device.currentInterfacePath());
     } else {
         ui->pbar_batteryinfo->setValue(0);
         ui->pbar_batteryinfo->setFormat(QStringLiteral("Waiting\u2026"));
@@ -537,7 +644,7 @@ void atsx11::onDeviceDisconnected()
     ui->lbl_batteryinfo->setEnabled(false);
     ui->pbar_batteryinfo->setEnabled(false);
     ui->lbl_isCharging->setEnabled(false);
-    ui->lbl_debug->setText(QStringLiteral("<span style='color:#ffa94d;'>Device disconnected</span>"));
+    setDebugStatus(QStringLiteral("<span style='color:#ffa94d;'>Device disconnected</span>"));
 }
 
 void atsx11::on_sld_keyresptime_valueChanged(int value)
@@ -549,19 +656,19 @@ void atsx11::on_sld_keyresptime_valueChanged(int value)
         ui->sld_keyresptime->blockSignals(false);
     }
     ui->lbl_kreptimeValueDisplay->setText(QStringLiteral("%1 ms").arg(value));
-    onUserSettingChanged(false);
+    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
 }
 
 void atsx11::on_sldr_sleeptime_valueChanged(int value)
 {
     ui->lbl_sleepTimerValue->setText(QStringLiteral("Sleep: %1 min").arg(value));
-    onUserSettingChanged(false);
+    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
 }
 
 void atsx11::on_sldr_deepSleepTime_valueChanged(int value)
 {
     ui->lbl_deepsleeptimeValue->setText(QStringLiteral("Deep Sleep: %1 min").arg(value));
-    onUserSettingChanged(false);
+    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
 }
 
 void atsx11::on_btn_settings_clicked()
@@ -596,5 +703,5 @@ void atsx11::reloadSettingsUi(const QString &profileName)
 
     performAutoApply();
     QMessageBox::information(m_settingsDialog, QStringLiteral("Success"),
-        QStringLiteral("Profile \"%1\" applied to %2.").arg(profileName, m_device.currentHidrawPath()));
+        QStringLiteral("Profile \"%1\" applied to the selected device.").arg(profileName));
 }

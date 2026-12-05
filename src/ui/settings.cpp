@@ -18,6 +18,11 @@ namespace {
 constexpr auto kSettingsOrg = "AttackShark";
 constexpr auto kSettingsApp = "X11";
 constexpr int kBuiltinPresetCount = 4;
+#if defined(Q_OS_WIN)
+constexpr bool kDefaultMinimizeToTray = false;
+#else
+constexpr bool kDefaultMinimizeToTray = true;
+#endif
 
 QString autostartFilePath()
 {
@@ -63,7 +68,8 @@ settings::settings(QWidget *parent)
     ui->chbox_alldevices->setChecked(allDevices);
     ui->chbox_alldevices->blockSignals(false);
 
-    ui->chkbox_minimizeTray->setChecked(qSettings.value(QStringLiteral("minimizeToTray"), true).toBool());
+    ui->chkbox_minimizeTray->setChecked(
+        qSettings.value(QStringLiteral("minimizeToTray"), kDefaultMinimizeToTray).toBool());
     ui->chkbox_autostartup->setChecked(QFile::exists(autostartFilePath()));
 
     populateDevices(allDevices);
@@ -71,7 +77,7 @@ settings::settings(QWidget *parent)
 
     if (!savedPath.isEmpty()) {
         for (int i = 0; i < m_devicesConnected.size(); ++i) {
-            if (m_devicesConnected[i].path == savedPath || m_devicesConnected[i].hidrawPath == savedPath) {
+            if (m_devicesConnected[i].path == savedPath) {
                 ui->cbox_devices->setCurrentIndex(i);
                 break;
             }
@@ -89,7 +95,10 @@ void settings::populateDevices(bool allDevices)
     ui->cbox_devices->clear();
     m_devicesConnected = attackshark::AttackSharkDevice::enumerateDevices(allDevices);
     for (const auto &device : m_devicesConnected) {
-        ui->cbox_devices->addItem(QStringLiteral("%1 (%2)").arg(device.name, device.hidrawPath));
+        const int index = ui->cbox_devices->count();
+        ui->cbox_devices->addItem(device.name);
+        ui->cbox_devices->setItemData(
+            index, QStringLiteral("Device path:\n%1").arg(device.path), Qt::ToolTipRole);
     }
 }
 
@@ -165,7 +174,7 @@ void settings::on_btn_applyProfilePreset_clicked()
     QSettings qSettings(kSettingsOrg, kSettingsApp);
     attackshark::profiles::writeConfig(qSettings, cfg);
     if (hasDevice)
-        qSettings.setValue(QStringLiteral("devicePath"), m_devicesConnected[deviceIndex].hidrawPath);
+        qSettings.setValue(QStringLiteral("devicePath"), m_devicesConnected[deviceIndex].path);
     qSettings.sync();
 
     emit profileApplied(ui->cbox_profilesPresets->currentText());
@@ -248,7 +257,7 @@ void settings::on_buttonBox_accepted()
     const int index = ui->cbox_devices->currentIndex();
     const bool hasDevice = index >= 0 && index < m_devicesConnected.size();
     if (hasDevice)
-        qSettings.setValue(QStringLiteral("devicePath"), m_devicesConnected[index].hidrawPath);
+        qSettings.setValue(QStringLiteral("devicePath"), m_devicesConnected[index].path);
     qSettings.sync();
 
     if (!setAutostart(ui->chkbox_autostartup->isChecked())) {
@@ -258,6 +267,6 @@ void settings::on_buttonBox_accepted()
 
     emit minimizeToTrayChanged();
     if (hasDevice)
-        emit deviceSelected(m_devicesConnected[index].hidrawPath);
+        emit deviceSelected(m_devicesConnected[index].path);
     accept();
 }

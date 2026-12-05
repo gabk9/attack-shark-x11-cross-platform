@@ -1,0 +1,11 @@
+This application is distributed under the Apache License 2.0. See the project repository for
+the application license and source code:
+https://github.com/gabk9/attack-shark-x11-cross-platform
+
+The Windows package includes dynamically linked Qt libraries and MinGW-w64 runtime libraries.
+Applicable third-party license texts are included in the licenses directory. Qt is available
+under the licenses identified in those notices; the Qt libraries are dynamically linked so users
+can replace them with compatible modified versions.
+
+The package also contains runtime dependencies of Qt. Their license notices are included in the
+licenses directory where supplied by the Qt toolchain distribution.
