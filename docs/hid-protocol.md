@@ -1,6 +1,6 @@
-# HID Protocol Specification: Attack Shark X11
+# Attack Shark X11 HID Protocol Reference
 
-Reference document for the USB HID packets of the **Attack Shark X11** (Beken BK2535 chipset / PixArt PAW3311).
+This document records observed USB HID reports for the **Attack Shark X11** (Beken BK2535 chipset / PixArt PAW3311). It focuses on report contents, not operating-system APIs; transport and device-discovery details are platform-specific.
 
 ---
 
@@ -10,12 +10,11 @@ Reference document for the USB HID packets of the **Attack Shark X11** (Beken BK
 * **Product ID Wireless (PID)**: `0xFA60`
 * **Product ID Wired/Charging (PID)**: `0xFA61`
 * **Target Interface**: `bInterfaceNumber == 2` (Vendor Configuration Interface)
-* **Transport Channel**:
-  * Write: USB Feature Report via `ioctl(fd, HIDIOCSFEATURE(len), data)`
-  * Notification read: Interrupt Input Report via `read(fd, buf, sizeof(buf))`
+* **Report channels**:
+  * Configuration: USB Feature Reports sent to the vendor configuration interface.
+  * Notifications: Interrupt Input Reports received from that interface.
 
-This protocol covers the wired and USB-receiver connections only. Bluetooth LE uses a separate
-GATT transport; its configuration command format is not established here.
+The report formats documented here apply to wired USB and the 2.4 GHz USB receiver. Bluetooth LE uses a separate GATT transport; its configuration command format is not established here. On Linux, the original backend accesses the interface through hidraw; Windows uses its native HID backend.
 
 ---
 
@@ -43,7 +42,9 @@ Byte 25..48: Stage Colors  (8 RGB triplets for the colors associated with DPI st
              - Stage 3: 0x00, 0x00, 0xFF (Blue)
              - Stage 4: 0xFF, 0xFF, 0x00 (Yellow)
              - Stage 5: 0x00, 0xFF, 0xFF (Cyan)
-             - Stage 6..8: 0xFF/0x00 padding
+             - Stage 6: 0xFF, 0x00, 0xFF (Purple, default)
+             - Stage 7: 0xFF, 0x80, 0x00 (Orange, default)
+             - Stage 8: 0xFF, 0xFF, 0xFF (White, default)
 Byte 49:     LOD           (Lift-Off Distance: 0x02 = 2mm, 0x01 = 1mm)
 Byte 50..51: Checksum 16   (Big-Endian 16-bit sum of bytes 3..49 inclusive)
 Byte 52..63: 0x00 ...      (Zero padding up to 64 bytes)
@@ -132,7 +133,7 @@ Byte 05..63: 0x00 ... (Zero padding)
 
 ## 3. Asynchronous Input Reports (Mouse $\rightarrow$ Host)
 
-Received by performing an asynchronous `read()` on the `/dev/hidrawX` descriptor.
+Received asynchronously from the device's vendor configuration interface. On Linux, the original backend reads these reports from the corresponding `/dev/hidrawX` descriptor.
 
 ### 3.1 ACK Response to Host Commands
 ```

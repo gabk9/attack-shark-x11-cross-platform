@@ -1,21 +1,24 @@
-# Technical Reverse Engineering Report: Attack Shark X11
+# Attack Shark X11 Reverse Engineering and Implementation Notes
 
 **Target Hardware**: Attack Shark X11 Gaming Mouse (PixArt PAW3311 Sensor / Beken BK2535/BK52832 Controller)  
 **Original Target Software**: `ATTACK SHARK X11 SOFT.exe` (Official Windows Version)  
-**Analysis Environment**: Linux (Distrobox Ubuntu 26.04 LTS on Bazzite / Fedora Atomic host)  
-**Author**: `attack-shark-x11-linux` Project
+**Historical Analysis Environment**: Linux (Distrobox Ubuntu 26.04 LTS on Bazzite / Fedora Atomic host)
+**Project Origin**: `attack-shark-x11-linux`
+
+> [!NOTE]
+> This report preserves findings from the project's original Linux-focused investigation. The packet observations are about the device protocol; references to hidraw, Linux system paths, timers, and UI behavior describe that Linux implementation and are not a description of the Windows backend. Findings are based on observed hardware and may vary with firmware revisions.
 
 ---
 
 ## 1. Objective of the Analysis
 
-The official software provided by the manufacturer for the **Attack Shark X11** gaming mouse is available exclusively as a Win32 application. The initial attempt to implement a native Linux driver based on amateur reverse engineering (`hook.cpp`) had serious problems:
+The vendor configuration software analyzed for this report was a Win32 application. The original Linux-focused implementation initially used a preliminary driver (`hook.cpp`) that had several problems:
 1. **Profiles and DPI not applied**: The mouse systematically rejected the commands, leaving the sensitivity unchanged even after pressing "Apply".
 2. **Incorrect battery reading**: The interface reported inconsistent values (e.g., a fixed 10%, or 100% with no noticeable variation) and did not recognize the charging/discharging state.
 3. **No synchronization of the physical DPI button**: When pressing the hardware button on the mouse to cycle through sensitivity profiles, the Linux software was unaware of it and did not update the visual state of the GUI.
 4. **No handling of mixed Wired / Wireless 2.4G mode**: When the mouse is connected via USB cable for charging, it changes its USB Product ID and disables the 2.4G radio, blocking communication with the dongle.
 
-To definitively resolve these issues, an in-depth static and dynamic reverse engineering analysis was conducted on the official Windows package provided by Attack Shark.
+Static and dynamic analysis of the vendor package was used to investigate these issues and document the device protocol. The cross-platform project now has separate platform-specific HID transport code.
 
 ---
 
@@ -36,7 +39,7 @@ The extraction revealed the complete application tree:
 * `objdump -M intel -D`: 32-bit x86 disassembly of code sections (`.text`) and import/export tables (`.rdata`, `.edata`, `.idata`).
 * `readelf` / `hexdump`: PE header analysis, RVA (Relative Virtual Address) computation, and mapping of file offsets.
 * Python binary introspection script to locate hardware constants, HID packet signatures, and Windows API calls (`HidD_SetFeature`, `HidD_GetFeature`, `ReadFile`, `WriteFile`, `SetTimer`, `CProgressUI::SetValue`).
-* Live tracing of USB HID reports via `ioctl(HIDIOCSFEATURE)` and non-blocking reads on `/dev/hidraw*` nodes.
+* Live tracing of USB HID reports through Linux hidraw (`ioctl(HIDIOCSFEATURE)` and reads from `/dev/hidraw*` nodes).
 
 ---
 
@@ -58,7 +61,7 @@ The USB receiver and the wired mouse expose 4 HID interfaces:
 * **`Interface 2` (`input2`, config)**: **Proprietary vendor interface**. It is the only endpoint enabled to receive configuration Feature Reports and to transmit asynchronous telemetry and hardware notification reports.
 * `Interface 3` (`input3`): Diagnostic/firmware update interface.
 
-The driver must therefore open exclusively the `/dev/hidraw*` node associated with **`bInterfaceNumber == 2`**.
+The Linux backend must therefore open the `/dev/hidraw*` node associated with **`bInterfaceNumber == 2`**. Other operating systems use their own HID APIs to access the corresponding interface.
 
 ---
 
@@ -117,7 +120,7 @@ where `0x00` indicates **SUCCESS / COMMAND ACCEPTED**. The sensor sensitivity ch
 
 ## 5. Reverse Engineering of Asynchronous Hardware Notifications (Interrupt In)
 
-By opening the `/dev/hidraw*` file descriptor in non-blocking mode with a loop based on `QSocketNotifier` or `poll()`, the mouse autonomously transmits asynchronous packets without the need for active polling.
+In the original Linux implementation, opening the `/dev/hidraw*` descriptor in non-blocking mode and monitoring it with `QSocketNotifier` or `poll()` allowed the application to receive asynchronous packets without actively polling the device.
 
 ### 5.1 Physical DPI Button Press Notification (`0x1010`)
 When the user presses the physical DPI button located behind the wheel or on the bottom of the mouse, the device transmits a packet on the interrupt channel with the following signature:
@@ -148,14 +151,16 @@ In the `AttackShark.exe` binary, the main dispatcher routine at VMA `0x00496710`
 ```
 
 #### Replication in the Linux driver:
-In [`AttackSharkDevice::parseIncomingReport`](file:///var/home/simone/GitHub/attack-shark-x11-linux/device/attackshark_device.cpp#L332-L345), when the bytes `0x03, 0x10, 0x10, stage` arrive:
+In [`AttackSharkDevice::parseIncomingReport`](../src/device/attackshark_device.cpp), when the bytes `0x03, 0x10, 0x10, stage` arrive:
 1. The 0-based index `stageIndex = stage1Based - 1` is computed.
 2. The Qt signal `activeDpiStageChanged(stageIndex)` is emitted.
-3. In [`atsx11::onHardwareDpiStageChanged`](file:///var/home/simone/GitHub/attack-shark-x11-linux/atsx11.cpp#L195-L215), the radio button for the corresponding stage is checked via software and a notification is shown in the status bar with the actual DPI value.
+3. In [`atsx11::onHardwareDpiStageChanged`](../src/ui/atsx11.cpp), the radio button for the corresponding stage is checked in the UI and a status-bar notification displays the DPI value.
 
 ---
 
 ### 5.2 Battery Telemetry and Charging Logic (`0x1040`)
+
+The following captures and behavior notes are from the original Linux-focused investigation.
 The battery status report transmitted by the Beken chip has the following structure:
 ```
 [0x03, 0x10, 0x40, <state>, <level>]
@@ -206,18 +211,18 @@ Analysis of the USB behavior reveals a peculiar characteristic of the Attack Sha
 * When the mouse is connected via USB Type-C cable for use or charging, the mouse firmware **turns off the 2.4G radio transceiver module**.
 * The wireless dongle remains connected to the PC (`1d57:fa60`), but the mouse stops communicating with it and activates the wired controller with the identifier **`1d57:fa61`**.
 
-### Hotplugging Architecture in the Linux Driver:
-In [`AttackSharkDevice::checkHotplugTransition`](file:///var/home/simone/GitHub/attack-shark-x11-linux/device/attackshark_device.cpp#L291-L310):
+### Hotplugging Architecture in the Original Linux Driver:
+In [`AttackSharkDevice::checkHotplugTransition`](../src/device/attackshark_device.cpp):
 1. A periodic timer (`kHotplugCheckIntervalMs = 2000`) scans `/sys/class/hidraw`.
 2. If the wired device `1d57:fa61` is detected, priority is immediately given to the cable, closing the dongle descriptor and attaching to the wired one.
-3. The charging state is forced to `isCharging = true` and the Qt interface updates the indicator to `Battery: %1% (Charging via USB ⚡)`.
+3. In that implementation, detecting the wired device was treated as a charging state and the Qt interface updated the charging indicator.
 4. When the USB cable is unplugged, the driver instantly reopens the 2.4G receiver interface (`1d57:fa60`) with complete transparency.
 
 ---
 
-## 7. Auto-Apply On-the-Fly
+## 7. Auto-Apply in the Original Linux Implementation
 
-In the original Windows software, for some sections it was necessary to explicitly press the "Apply" button (`ms_3_btn_apply_dpi`), introducing usage friction. In the refactored Linux driver:
+In the vendor Windows software, some sections required explicitly pressing the "Apply" button (`ms_3_btn_apply_dpi`). The original Linux implementation instead used:
 * All spinboxes and numeric selectors are connected to a 350 ms timer (`m_autoApplyTimer`). As soon as the user stops typing or scrolling, the complete configuration is compiled and sent to the device.
 * Selecting the DPI stage radio buttons or loading a preset profile in *Settings* triggers **immediate** application with 0 ms latency.
 * Full bidirectional synchronization is preserved: any change via the UI updates the mouse, and any press of the physical button on the mouse updates the UI.
@@ -262,7 +267,10 @@ The anomalous behavior reported by the user (LED remaining permanently on rainbo
 496f8d: call 0x4969f0                    ; Sends Feature Report via ioctl
 ```
 
-### 8.3 Live Validation on `/dev/hidraw7`
+### 8.3 Historical Linux Validation
+
+The device node `/dev/hidraw7` was used during the original Linux hardware tests; the node number is assigned dynamically and will differ between systems.
+
 By querying the Attack Shark X11 with the 15-byte packets generated by the driver:
 * **Off Mode (`0x00`)**: Immediate LED turn-off and ACK reception `03 10 50 00 05`.
 * **Static Mode (`0x10`)**: Solid fixed color (tested with Red, Green, Blue, White and confirmed by the user).
@@ -272,26 +280,30 @@ By querying the Attack Shark X11 with the 15-byte packets generated by the drive
 
 ### 8.4 Stage Color Mapping in Report 0x04 (Bytes 25..48)
 From the analysis of the routine at `0x00497350` in `AttackShark.exe`:
-In the optical sensor configuration packet (Report `0x04`, 56 bytes), bytes 25..48 contain 8 RGB triplets that define the hardware colors associated with each DPI level:
+In the optical sensor configuration packet (Report `0x04`, 64 bytes), bytes 25..48 contain 8 RGB triplets that define the hardware colors associated with each DPI level:
 * **Bytes 25..27**: Stage 1 = Red (`0xFF, 0x00, 0x00`)
 * **Bytes 28..30**: Stage 2 = Green (`0x00, 0xFF, 0x00`)
 * **Bytes 31..33**: Stage 3 = Blue (`0x00, 0x00, 0xFF`)
 * **Bytes 34..36**: Stage 4 = Yellow (`0xFF, 0xFF, 0x00`)
 * **Bytes 37..39**: Stage 5 = Cyan (`0x00, 0xFF, 0xFF`)
-* **Bytes 40..48**: Stages 6..8 = Default padding (Purple, Orange, White)
+* **Bytes 40..42**: Stage 6 = Purple (`0xFF, 0x00, 0xFF`, default).
+* **Bytes 43..45**: Stage 7 = Orange (`0xFF, 0x80, 0x00`, default).
+* **Bytes 46..48**: Stage 8 = White (`0xFF, 0xFF, 0xFF`, default).
 * **Byte 49**: Lift-Off Distance (LOD = `0x02` for 2 mm)
 
 ### 8.5 Automatic Lighting Restoration on Hardware DPI Change
 When the user presses the physical button to change the DPI level during use, the mouse firmware sends the notification report `0x03 0x10 0x10 <stage> 0x00` and autonomously activates the LED in the fixed color of the new level to provide visual feedback.
 However, if the user had set a different custom mode (e.g., *Breathing*, *Neon* or *Disabled*), the mouse would remain stuck on that fixed color.
-The Linux driver resolves this behavior:
+The original Linux driver addressed this behavior as follows:
 1. When the hardware notification arrives, it updates the stage in the UI.
 2. If the active mode is not *Static DPI*, it starts a 1000 ms timer (`m_dpiLedRestoreTimer`).
 3. The user clearly sees the color of the new level for 1 second, after which the driver reapplies Report `0x05`, smoothly and transparently restoring the desired mode.
 
 ---
 
-## 9. Summary of Results Obtained
+## 9. Results in the Original Linux Implementation
+
+This table summarizes the original Linux implementation, not feature parity across the current Linux and Windows backends.
 
 | Feature | Original State (`hook.cpp`) | Post-Reverse Engineering State |
 |---|---|---|
