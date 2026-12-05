@@ -9,7 +9,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
-#include <QThread>
 
 #include <algorithm>
 #include <cerrno>
@@ -68,6 +67,13 @@ namespace {
 constexpr int kInterReportDelayMs = 150;
 constexpr int kCommandAckTimeoutMs = 1000;
 constexpr int kHotplugCheckIntervalMs = 2000;
+
+void waitForInterReportDelay()
+{
+    QEventLoop waitLoop;
+    QTimer::singleShot(kInterReportDelayMs, &waitLoop, &QEventLoop::quit);
+    waitLoop.exec();
+}
 
 struct HidDeviceEntry {
     QString path;
@@ -1109,7 +1115,7 @@ bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *e
     if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
         return false;
 
-    QThread::msleep(kInterReportDelayMs);
+    waitForInterReportDelay();
 
     // 2. Send LED, Sleep & Debounce Report second (Report 0x05)
     // Sending this after Report 0x04 ensures the mouse applies the user's chosen lighting mode
@@ -1119,7 +1125,7 @@ bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *e
     if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
         return false;
 
-    QThread::msleep(kInterReportDelayMs);
+    waitForInterReportDelay();
 
     // 3. Send Polling Rate Report third (Report 0x06)
     uint8_t pollingReport[9];
@@ -1127,7 +1133,7 @@ bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *e
     if (!sendFeatureReport(pollingReport, sizeof(pollingReport), errorMessage))
         return false;
 
-    QThread::msleep(kInterReportDelayMs);
+    waitForInterReportDelay();
 
     // 4. Restore the default button mapping (Report 0x08); the firmware can lose it after the reports above
     uint8_t buttonReport[59];

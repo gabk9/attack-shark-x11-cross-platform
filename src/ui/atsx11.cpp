@@ -55,6 +55,10 @@ atsx11::atsx11(QWidget *parent)
     m_dpiLedRestoreTimer = new QTimer(this);
     m_dpiLedRestoreTimer->setSingleShot(true);
     connect(m_dpiLedRestoreTimer, &QTimer::timeout, this, [this]() {
+        if (m_applyInProgress) {
+            m_dpiLedRestoreTimer->start(kAutoApplyDebounceMs);
+            return;
+        }
         const attackshark::MouseConfig cfg = collectUiConfig();
         if (cfg.colorMode != attackshark::ColorMode::StaticDpi) {
             m_device.sendColorReport(cfg);
@@ -248,10 +252,16 @@ void atsx11::performAutoApply()
 {
     if (m_isLoadingSettings || m_isHardwareUpdating || !m_device.isConnected())
         return;
+    if (m_applyInProgress) {
+        m_applyPending = true;
+        return;
+    }
 
+    m_applyInProgress = true;
     const attackshark::MouseConfig cfg = collectUiConfig();
     QString errMsg;
     const bool ok = m_device.applyConfiguration(cfg, &errMsg);
+    m_applyInProgress = false;
 
     if (ok) {
         saveSettings();
@@ -266,6 +276,16 @@ void atsx11::performAutoApply()
             QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>").arg(errMsg),
             m_device.currentInterfacePath());
     }
+    schedulePendingApply();
+}
+
+void atsx11::schedulePendingApply()
+{
+    if (!m_applyPending)
+        return;
+
+    m_applyPending = false;
+    m_autoApplyTimer->start(kAutoApplyDebounceMs);
 }
 
 attackshark::MouseConfig atsx11::collectUiConfig() const
@@ -456,8 +476,13 @@ void atsx11::on_btn_apply_clicked()
             QStringLiteral("No device connected. Open 'Device & Profiles' to select your mouse."));
         return;
     }
+    if (m_applyInProgress) {
+        m_applyPending = true;
+        return;
+    }
 
     const attackshark::MouseConfig cfg = collectUiConfig();
+    m_applyInProgress = true;
     ui->btn_apply->setEnabled(false);
     setDebugStatus(QStringLiteral("Flashing configuration to mouse\u2026"),
                    m_device.currentInterfacePath());
@@ -465,6 +490,7 @@ void atsx11::on_btn_apply_clicked()
 
     QString errMsg;
     const bool ok = m_device.applyConfiguration(cfg, &errMsg);
+    m_applyInProgress = false;
     ui->btn_apply->setEnabled(true);
 
     if (!ok) {
@@ -473,6 +499,7 @@ void atsx11::on_btn_apply_clicked()
             m_device.currentInterfacePath());
         QMessageBox::warning(this, QStringLiteral("Configuration Error"),
             QStringLiteral("Failed to apply settings to the selected device:\n%1").arg(errMsg));
+        schedulePendingApply();
         return;
     }
 
@@ -483,6 +510,7 @@ void atsx11::on_btn_apply_clicked()
             .arg(deviceTagHtml())
             .arg(cfg.activeDpiValue()),
         m_device.currentInterfacePath());
+    schedulePendingApply();
 }
 
 void atsx11::sendLowBatteryNotification(int percentage)

@@ -65,6 +65,7 @@ private:
     void applyConfigToUi(const attackshark::MouseConfig &cfg);
     void updateLedColorButton();
     void setupTrayIcon();
+    void schedulePendingApply();
 
     Ui::atsx11 *ui;
     attackshark::AttackSharkDevice m_device;
@@ -74,6 +75,8 @@ private:
     QTimer *m_dpiLedRestoreTimer = nullptr;
     QColor m_ledColor { 255, 0, 0 };
     bool m_isQuitting = false;
+    bool m_applyInProgress = false;
+    bool m_applyPending = false;
     int m_lastBatteryAlertLevel = std::numeric_limits<int>::max();
     bool m_isLoadingSettings = false;
     bool m_isHardwareUpdating = false;

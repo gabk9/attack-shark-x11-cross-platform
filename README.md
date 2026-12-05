@@ -92,6 +92,7 @@ Feature availability on other operating systems will depend on their respective 
 ## Development Goals
 
 - [x] Original Linux implementation
+- [ ] Bluetooth support
 - [ ] Shared cross-platform architecture
 - [ ] Windows support
 - [ ] macOS support
