@@ -23,6 +23,7 @@ namespace {
 constexpr auto kSettingsOrg = "AttackShark";
 constexpr auto kSettingsApp = "X11";
 constexpr int kAutoApplyDebounceMs = 350;
+constexpr int kDpiAutoApplyDebounceMs = 50;
 constexpr int kLowBatteryThreshold = 20;
 constexpr int kCriticalBatteryThreshold = 5;
 constexpr int kLowBatteryTimeoutMs = 10000;
@@ -61,7 +62,17 @@ atsx11::atsx11(QWidget *parent)
         }
         const attackshark::MouseConfig cfg = collectUiConfig();
         if (cfg.colorMode != attackshark::ColorMode::StaticDpi) {
-            m_device.sendColorReport(cfg);
+            m_applyInProgress = true;
+            QString errorMessage;
+            const bool ok = m_device.sendColorReport(cfg, &errorMessage);
+            m_applyInProgress = false;
+            if (!ok) {
+                setDebugStatus(
+                    QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>")
+                        .arg(errorMessage),
+                    m_device.currentInterfacePath());
+            }
+            schedulePendingApply();
         }
     });
 
@@ -83,25 +94,25 @@ atsx11::atsx11(QWidget *parent)
     for (int i = 0; i < attackshark::kDpiStagesCount; ++i) {
         connect(m_stageRadios[i], &QRadioButton::toggled, this, [this](bool checked) {
             if (checked)
-                onUserSettingChanged(true);
+                onUserSettingChanged(false, attackshark::ConfigurationPart::DpiAndSensor);
         });
         connect(m_stageSpins[i], &QSpinBox::valueChanged, this, [this]() {
-            onUserSettingChanged(false);
+            onUserSettingChanged(false, attackshark::ConfigurationPart::DpiAndSensor);
         });
     }
 
     connect(ui->cbox_pollingrate, &QComboBox::currentIndexChanged, this, [this]() {
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::PollingRate);
     });
     connect(ui->cbox_colormodes, &QComboBox::currentIndexChanged, this, [this]() {
         updateLedColorButton();
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::ColorAndPower);
     });
     connect(ui->chbox_anglesnap, &QCheckBox::toggled, this, [this]() {
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
     });
     connect(ui->chbox_rippleCTRL, &QCheckBox::toggled, this, [this]() {
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
     });
 
     connect(&m_device, &attackshark::AttackSharkDevice::batteryStatusChanged,
@@ -228,7 +239,7 @@ void atsx11::onHardwareDpiStageChanged(int stageIndex)
     }
 }
 
-void atsx11::onUserSettingChanged(bool immediate)
+void atsx11::onUserSettingChanged(bool immediate, attackshark::ConfigurationPart part)
 {
     if (m_isLoadingSettings || m_isHardwareUpdating)
         return;
@@ -239,12 +250,20 @@ void atsx11::onUserSettingChanged(bool immediate)
     if (!m_device.isConnected())
         return;
 
+    m_pendingAutoApplyParts |= attackshark::configurationPart(part);
+
     if (immediate) {
         if (m_autoApplyTimer->isActive())
             m_autoApplyTimer->stop();
         performAutoApply();
     } else {
-        m_autoApplyTimer->start(kAutoApplyDebounceMs);
+        const bool dpiOnly =
+            includesConfigurationPart(m_pendingAutoApplyParts, attackshark::ConfigurationPart::DpiAndSensor)
+            && m_pendingAutoApplyParts
+                == attackshark::configurationPart(attackshark::ConfigurationPart::DpiAndSensor);
+        m_autoApplyTimer->start(dpiOnly
+            ? kDpiAutoApplyDebounceMs
+            : kAutoApplyDebounceMs);
     }
 }
 
@@ -252,15 +271,15 @@ void atsx11::performAutoApply()
 {
     if (m_isLoadingSettings || m_isHardwareUpdating || !m_device.isConnected())
         return;
-    if (m_applyInProgress) {
-        m_applyPending = true;
+    if (m_applyInProgress || m_pendingAutoApplyParts == 0)
         return;
-    }
 
+    const attackshark::ConfigurationParts parts = m_pendingAutoApplyParts;
+    m_pendingAutoApplyParts = 0;
     m_applyInProgress = true;
     const attackshark::MouseConfig cfg = collectUiConfig();
     QString errMsg;
-    const bool ok = m_device.applyConfiguration(cfg, &errMsg);
+    const bool ok = m_device.applyConfiguration(cfg, parts, &errMsg);
     m_applyInProgress = false;
 
     if (ok) {
@@ -281,11 +300,15 @@ void atsx11::performAutoApply()
 
 void atsx11::schedulePendingApply()
 {
-    if (!m_applyPending)
+    if (m_pendingAutoApplyParts == 0)
         return;
 
-    m_applyPending = false;
-    m_autoApplyTimer->start(kAutoApplyDebounceMs);
+    const bool dpiOnly =
+        m_pendingAutoApplyParts
+        == attackshark::configurationPart(attackshark::ConfigurationPart::DpiAndSensor);
+    m_autoApplyTimer->start(dpiOnly
+        ? kDpiAutoApplyDebounceMs
+        : kAutoApplyDebounceMs);
 }
 
 attackshark::MouseConfig atsx11::collectUiConfig() const
@@ -353,7 +376,7 @@ void atsx11::on_btn_ledColor_clicked()
     if (chosen.isValid()) {
         m_ledColor = chosen;
         updateLedColorButton();
-        onUserSettingChanged(true);
+        onUserSettingChanged(true, attackshark::ConfigurationPart::ColorAndPower);
     }
 }
 
@@ -477,10 +500,12 @@ void atsx11::on_btn_apply_clicked()
         return;
     }
     if (m_applyInProgress) {
-        m_applyPending = true;
+        m_pendingAutoApplyParts |= attackshark::kAllConfigurationParts;
         return;
     }
 
+    m_autoApplyTimer->stop();
+    m_pendingAutoApplyParts = 0;
     const attackshark::MouseConfig cfg = collectUiConfig();
     m_applyInProgress = true;
     ui->btn_apply->setEnabled(false);
@@ -618,19 +643,19 @@ void atsx11::on_sld_keyresptime_valueChanged(int value)
         ui->sld_keyresptime->blockSignals(false);
     }
     ui->lbl_kreptimeValueDisplay->setText(QStringLiteral("%1 ms").arg(value));
-    onUserSettingChanged(false);
+    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
 }
 
 void atsx11::on_sldr_sleeptime_valueChanged(int value)
 {
     ui->lbl_sleepTimerValue->setText(QStringLiteral("Sleep: %1 min").arg(value));
-    onUserSettingChanged(false);
+    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
 }
 
 void atsx11::on_sldr_deepSleepTime_valueChanged(int value)
 {
     ui->lbl_deepsleeptimeValue->setText(QStringLiteral("Deep Sleep: %1 min").arg(value));
-    onUserSettingChanged(false);
+    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
 }
 
 void atsx11::on_btn_settings_clicked()

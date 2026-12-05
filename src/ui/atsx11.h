@@ -49,7 +49,7 @@ private slots:
     void onHardwareDpiStageChanged(int stageIndex);
     void onDeviceDisconnected();
     void updateInfoLabels();
-    void onUserSettingChanged(bool immediate = false);
+    void onUserSettingChanged(bool immediate, attackshark::ConfigurationPart part);
     void performAutoApply();
     void updateTrayVisibility();
     void showFromTray();
@@ -76,7 +76,7 @@ private:
     QColor m_ledColor { 255, 0, 0 };
     bool m_isQuitting = false;
     bool m_applyInProgress = false;
-    bool m_applyPending = false;
+    attackshark::ConfigurationParts m_pendingAutoApplyParts = 0;
     int m_lastBatteryAlertLevel = std::numeric_limits<int>::max();
     bool m_isLoadingSettings = false;
     bool m_isHardwareUpdating = false;

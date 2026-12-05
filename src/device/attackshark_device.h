@@ -41,6 +41,8 @@ public:
 
     // Apply full mouse configuration (DPI & Sensor first, LED/Power/Debounce second, Polling Rate third)
     bool applyConfiguration(const MouseConfig &config, QString *errorMessage = nullptr);
+    bool applyConfiguration(const MouseConfig &config, ConfigurationParts parts,
+                            QString *errorMessage = nullptr);
 
     // Apply only the LED & Sleep/Debounce configuration (Report 0x05)
     bool sendColorReport(const MouseConfig &config, QString *errorMessage = nullptr);

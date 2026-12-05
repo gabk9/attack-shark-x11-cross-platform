@@ -44,6 +44,31 @@ enum class ColorMode : int {
     BreathingDpi   = 6  // 0x60: Breathing DPI (breathing color per active DPI stage)
 };
 
+enum class ConfigurationPart : uint8_t {
+    DpiAndSensor = 0x01,
+    ColorAndPower = 0x02,
+    PollingRate = 0x04,
+    ButtonMapping = 0x08
+};
+
+using ConfigurationParts = uint8_t;
+
+constexpr ConfigurationParts configurationPart(ConfigurationPart part)
+{
+    return static_cast<ConfigurationParts>(part);
+}
+
+constexpr bool includesConfigurationPart(ConfigurationParts parts, ConfigurationPart part)
+{
+    return (parts & configurationPart(part)) != 0;
+}
+
+inline constexpr ConfigurationParts kAllConfigurationParts =
+    configurationPart(ConfigurationPart::DpiAndSensor)
+    | configurationPart(ConfigurationPart::ColorAndPower)
+    | configurationPart(ConfigurationPart::PollingRate)
+    | configurationPart(ConfigurationPart::ButtonMapping);
+
 struct DpiMapEntry {
     int dpi;
     uint8_t code;

@@ -148,6 +148,10 @@ the write. For reports with a documented ACK (including `0x04` and `0x05`), the 
 also receive a successful ACK for the matching report ID before reporting those settings as applied.
 A missing ACK or a non-zero status means the setting was not confirmed.
 
+Automatic updates send only the report associated with the changed setting (DPI/sensor `0x04`,
+LED/power `0x05`, or polling rate `0x06`). The explicit Apply action sends the complete configuration,
+including the default button mapping in report `0x08`.
+
 ---
 
 ### 3.2 Physical DPI Button Press Notification

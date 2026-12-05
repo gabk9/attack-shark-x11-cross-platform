@@ -1103,46 +1103,57 @@ bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
 
 bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *errorMessage)
 {
+    return applyConfiguration(config, kAllConfigurationParts, errorMessage);
+}
+
+bool AttackSharkDevice::applyConfiguration(
+    const MouseConfig &config, ConfigurationParts parts, QString *errorMessage)
+{
     if (!config.isValid()) {
         if (errorMessage)
             *errorMessage = QStringLiteral("Invalid mouse configuration parameters.");
         return false;
     }
 
-    // 1. Send DPI & Sensor Report first (Report 0x04)
-    uint8_t dpiReport[56];
-    buildDpiAndSensorReport(config, dpiReport);
-    if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
-        return false;
+    bool sentReport = false;
+    const auto waitBeforeNextReport = [&sentReport]() {
+        if (sentReport)
+            waitForInterReportDelay();
+        sentReport = true;
+    };
 
-    waitForInterReportDelay();
+    if (includesConfigurationPart(parts, ConfigurationPart::DpiAndSensor)) {
+        uint8_t dpiReport[56];
+        buildDpiAndSensorReport(config, dpiReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
+            return false;
+    }
 
-    // 2. Send LED, Sleep & Debounce Report second (Report 0x05)
-    // Sending this after Report 0x04 ensures the mouse applies the user's chosen lighting mode
-    // rather than staying stuck on the DPI stage indicator.
-    uint8_t colorReport[15];
-    buildColorAndPowerReport(config, colorReport);
-    if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
-        return false;
+    if (includesConfigurationPart(parts, ConfigurationPart::ColorAndPower)) {
+        uint8_t colorReport[15];
+        buildColorAndPowerReport(config, colorReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
+            return false;
+    }
 
-    waitForInterReportDelay();
+    if (includesConfigurationPart(parts, ConfigurationPart::PollingRate)) {
+        uint8_t pollingReport[9];
+        buildPollingReport(config.pollingRate, pollingReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(pollingReport, sizeof(pollingReport), errorMessage))
+            return false;
+    }
 
-    // 3. Send Polling Rate Report third (Report 0x06)
-    uint8_t pollingReport[9];
-    buildPollingReport(config.pollingRate, pollingReport);
-    if (!sendFeatureReport(pollingReport, sizeof(pollingReport), errorMessage))
-        return false;
+    if (includesConfigurationPart(parts, ConfigurationPart::ButtonMapping)) {
+        uint8_t buttonReport[59];
+        buildDefaultButtonMappingReport(buttonReport);
+        waitBeforeNextReport();
+        if (!sendFeatureReportAndWaitForAck(buttonReport, sizeof(buttonReport), errorMessage))
+            return false;
+    }
 
-    waitForInterReportDelay();
-
-    // 4. Restore the default button mapping (Report 0x08); the firmware can lose it after the reports above
-    uint8_t buttonReport[59];
-    buildDefaultButtonMappingReport(buttonReport);
-    if (!sendFeatureReport(buttonReport, sizeof(buttonReport), errorMessage))
-        return false;
-
-    // Drain ACK reports
-    onDeviceReadyRead();
     return true;
 }
 
