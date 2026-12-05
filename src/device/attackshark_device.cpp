@@ -66,7 +66,11 @@ namespace {
 
 constexpr int kInterReportDelayMs = 150;
 constexpr int kCommandAckTimeoutMs = 1000;
+#if defined(Q_OS_WIN)
+constexpr int kHotplugCheckIntervalMs = 500;
+#else
 constexpr int kHotplugCheckIntervalMs = 2000;
+#endif
 
 void waitForInterReportDelay()
 {

@@ -569,8 +569,9 @@ void atsx11::sendLowBatteryNotification(int percentage)
 
 void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
 {
+    const bool isCharging = status.isCharging || m_device.isWiredMode();
     int alertLevel = kNoBatteryAlert;
-    if (!status.isCharging && status.percentage >= 0) {
+    if (!isCharging && status.percentage >= 0) {
         if (status.percentage <= kCriticalBatteryThreshold)
             alertLevel = kCriticalBatteryThreshold;
         else if (status.percentage <= kLowBatteryThreshold)
@@ -578,10 +579,10 @@ void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
     }
     if (alertLevel < m_lastBatteryAlertLevel)
         sendLowBatteryNotification(status.percentage);
-    if (status.isCharging || status.percentage > kLowBatteryThreshold || alertLevel < m_lastBatteryAlertLevel)
+    if (isCharging || status.percentage > kLowBatteryThreshold || alertLevel < m_lastBatteryAlertLevel)
         m_lastBatteryAlertLevel = alertLevel;
 
-    if (status.isCharging) {
+    if (isCharging) {
         ui->lbl_isCharging->setEnabled(true);
         ui->lbl_isCharging->setPixmap(QPixmap(QStringLiteral(":/images/assets/lightning.png")));
     } else {
@@ -589,9 +590,17 @@ void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
         ui->lbl_isCharging->setPixmap(QPixmap());
     }
 
-    if (status.percentage >= 0 && status.percentage <= 100) {
+    if (m_device.isWiredMode()) {
+        ui->pbar_batteryinfo->setValue(100);
+        ui->pbar_batteryinfo->setFormat(QStringLiteral("Charging (USB)"));
+        ui->lbl_batteryinfo->setText(QStringLiteral("Charging via USB \u26A1"));
+        setDebugStatus(
+            QStringLiteral("<span style='color:#51cf66;'>Connected to %1 — Charging via USB</span>")
+                .arg(deviceTagHtml()),
+            m_device.currentInterfacePath());
+    } else if (status.percentage >= 0 && status.percentage <= 100) {
         ui->pbar_batteryinfo->setValue(status.percentage);
-        if (status.isCharging) {
+        if (isCharging) {
             ui->pbar_batteryinfo->setFormat(QStringLiteral("%p% (Charging)"));
             ui->lbl_batteryinfo->setText(
                 QStringLiteral("Charging (%1%)").arg(status.percentage));
@@ -610,7 +619,7 @@ void atsx11::onBatteryStatusUpdated(const attackshark::BatteryStatus &status)
                     .arg(status.percentage),
                 m_device.currentInterfacePath());
         }
-    } else if (status.isCharging) {
+    } else if (isCharging) {
         ui->pbar_batteryinfo->setValue(100);
         ui->pbar_batteryinfo->setFormat(QStringLiteral("Charging (USB)"));
         ui->lbl_batteryinfo->setText(QStringLiteral("Charging via USB \u26A1"));
