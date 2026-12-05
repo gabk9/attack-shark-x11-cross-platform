@@ -3,6 +3,6 @@ Type=Application
 Name=Attack Shark X11
 Comment=Custom native control panel for mouse Attack Shark X11
 Exec=attack-shark-x11
-Icon=attackshark-x11
+Icon=attack-shark-x11
 Terminal=false
 Categories=Settings;Utility;
