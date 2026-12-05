@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QSettings>
+#include <QSlider>
 #include <QSystemTrayIcon>
 #include <algorithm>
 #include <limits>
@@ -56,6 +57,10 @@ atsx11::atsx11(QWidget *parent)
     m_autoApplyTimer = new QTimer(this);
     m_autoApplyTimer->setSingleShot(true);
     connect(m_autoApplyTimer, &QTimer::timeout, this, &atsx11::performAutoApply);
+
+    for (QSlider *slider : findChildren<QSlider *>()) {
+        connect(slider, &QSlider::sliderReleased, this, &atsx11::schedulePendingApply);
+    }
 
     m_dpiLedRestoreTimer = new QTimer(this);
     m_dpiLedRestoreTimer->setSingleShot(true);
@@ -277,6 +282,14 @@ void atsx11::performAutoApply()
         return;
     if (m_applyInProgress || m_pendingAutoApplyParts == 0)
         return;
+
+    const auto sliders = findChildren<QSlider *>();
+    if (std::any_of(sliders.cbegin(), sliders.cend(), [](const QSlider *slider) {
+            return slider->isSliderDown();
+        })) {
+        m_autoApplyTimer->start(kAutoApplyDebounceMs);
+        return;
+    }
 
     const attackshark::ConfigurationParts parts = m_pendingAutoApplyParts;
     m_pendingAutoApplyParts = 0;
