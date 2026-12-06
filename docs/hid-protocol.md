@@ -9,6 +9,7 @@ This document records observed USB HID reports for the **Attack Shark X11** (Bek
 * **Vendor ID (VID)**: `0x1D57`
 * **Product ID Wireless (PID)**: `0xFA60`
 * **Product ID Wired/Charging (PID)**: `0xFA61`
+* **Legacy Wired PID**: `0xFA55`
 * **Target Interface**: `bInterfaceNumber == 2` (Vendor Configuration Interface)
 * **Report channels**:
   * Configuration: USB Feature Reports sent to the vendor configuration interface.
@@ -20,21 +21,24 @@ The report formats documented here apply to wired USB and the 2.4 GHz USB receiv
 
 ## 2. Feature Reports (Host $\rightarrow$ Mouse)
 
-### 2.1 Report `0x04`: Sensor and DPI Profile Configuration (64 Bytes)
+### 2.1 Report `0x04`: Sensor and DPI Profile Configuration (56-byte payload)
 
-Sent to configure the DPI stages, the active stage, and the registers of the PAW3311 optical sensor.
+The application builds a 56-byte payload to configure the DPI stages, active stage, and sensor options. On Windows, the payload is zero-padded to the Feature Report length advertised by the HID collection before it is sent; on Linux, the 56-byte payload is sent directly.
 
 ```
 Byte 00: 0x04              (Report ID)
-Byte 01: 0x09 or 0x10       (Vendor command)
+Byte 01: 0x38              (Vendor header byte)
 Byte 02: 0x01              (Sensor mode)
-Byte 03: 0x05              (Total number of stages, default = 5)
-Byte 04..05: 0x00, 0x00    (Reserved)
-Byte 06..07: Bitmask       (Mask for DPI > 12,000: e.g., 0x01 for stage 0 if >12000)
-Byte 08..13: DPI values    (5 step bytes computed via the kDpiStepTable table)
-Byte 14..15: 0x00, 0x00    (Padding)
-Byte 16..21: Range Flags   (Flags for the 10,100–12,000 and 20,100–22,000 DPI ranges)
-Byte 22..23: 0x00, 0x00    (Padding)
+Byte 03: Angle Snap        (0x00=off, 0x01=on)
+Byte 04: Ripple Control    (0x00=off, 0x01=on)
+Byte 05: 0x1F              (Enable mask for the five configurable stages)
+Byte 06..07: Stage mask    (Duplicate mask; bits 0..4 flag configured DPI > 12,000; bit 5 is set for stage 6)
+Byte 08..12: DPI values    (Five step bytes computed via the kDpiStepTable)
+Byte 13: 0x81              (Fixed stage 6 DPI encoding: 22,000 DPI)
+Byte 14..15: 0x00, 0x00    (Reserved)
+Byte 16..20: Range flags   (One flag per configurable stage for 10,100..12,000 or 20,100..22,000 DPI)
+Byte 21: 0x01              (Fixed high-stage flag for stage 6)
+Byte 22..23: 0x00, 0x00    (Reserved)
 Byte 24:     Active Stage  (1-based index of the active stage: 0x01..0x05)
 Byte 25..48: Stage Colors  (8 RGB triplets for the colors associated with DPI stages 1..8)
              - Stage 1: 0xFF, 0x00, 0x00 (Red)
@@ -47,8 +51,10 @@ Byte 25..48: Stage Colors  (8 RGB triplets for the colors associated with DPI st
              - Stage 8: 0xFF, 0xFF, 0xFF (White, default)
 Byte 49:     LOD           (Lift-Off Distance: 0x02 = 2mm, 0x01 = 1mm)
 Byte 50..51: Checksum 16   (Big-Endian 16-bit sum of bytes 3..49 inclusive)
-Byte 52..63: 0x00 ...      (Zero padding up to 64 bytes)
+Byte 52..55: 0x00 ...      (Zero padding in the generated payload)
 ```
+
+The payload layout above is implemented in [`buildDpiAndSensorReport`](../src/device/attackshark_device.cpp). Windows may add further zero padding to match the collection's advertised report length.
 
 #### 16-bit Big-Endian Checksum Calculation:
 ```c
@@ -115,9 +121,9 @@ packet[12] = sum & 0xFF;        // LSB
 
 ---
 
-### 2.3 Report `0x06`: Polling Rate (64 Bytes)
+### 2.3 Report `0x06`: Polling Rate (9-byte payload)
 
-Sent to set the USB sampling frequency.
+Sent to set the USB sampling frequency. As with report `0x04`, Windows pads the payload to the HID collection's advertised Feature Report length; Linux sends these nine bytes.
 
 ```
 Byte 00..02: 0x06, 0x09, 0x01
@@ -126,8 +132,21 @@ Byte 03..04: Frequency payload
   - 250 Hz:  0x04, 0xFB
   - 500 Hz:  0x02, 0xFD
   - 1000 Hz: 0x01, 0xFE
-Byte 05..63: 0x00 ... (Zero padding)
+Byte 05..08: 0x00, 0x00, 0x00, 0x00
 ```
+
+### 2.4 Report `0x08`: Default Button Mapping (59-byte payload)
+
+The explicit Apply action also sends a fixed default button mapping. The application does not currently expose button remapping controls.
+
+```
+Byte 00..02: 0x08, 0x3B, 0x01
+Byte 03..54: 18 three-byte button slots; each slot's first byte is its action code
+Byte 55..57: 0x00, 0x00, 0x00
+Byte 58:     Checksum ((sum of bytes 2..57 - 1) & 0xFF)
+```
+
+Default actions are left click (`0x02`), right click (`0x03`), middle click (`0x04`), DPI cycle (`0x0D`), forward (`0x06`), backward (`0x05`), scroll up (`0x09`), and scroll down (`0x0A`). Other slots are disabled (`0x01`).
 
 ---
 
@@ -145,13 +164,14 @@ Received asynchronously from the device's vendor configuration interface. On Lin
 * `<report_id>`: ID of the report to which the response refers (e.g., `0x04` for DPI).
 
 An OS reporting that a Feature Report write succeeded only confirms that the HID transport accepted
-the write. For reports with a documented ACK (including `0x04` and `0x05`), the application must
-also receive a successful ACK for the matching report ID before reporting those settings as applied.
-A missing ACK or a non-zero status means the setting was not confirmed.
+the write. The application waits for a successful ACK matching the report ID before reporting a
+configuration write as applied. A missing ACK or non-zero status means the setting was not confirmed.
 
 Automatic updates send only the report associated with the changed setting (DPI/sensor `0x04`,
-LED/power `0x05`, or polling rate `0x06`). The explicit Apply action sends the complete configuration,
-including the default button mapping in report `0x08`.
+LED/power `0x05`, or polling rate `0x06`). DPI and slider edits are debounced by 350 ms; polling
+rate, LED mode, and sensor toggles apply immediately. The explicit Apply action sends the complete
+configuration, including the default button mapping in report `0x08`. Feature Report transmissions
+are paced by at least 150 ms.
 
 ---
 
@@ -168,12 +188,14 @@ Sent by the mouse every time the user clicks the hardware DPI button:
 ### 3.3 Battery Telemetry and Charging State
 Sent periodically by the mouse or when the electrical state changes:
 ```
-[0x03, 0x10, 0x40, <state>, <level>]
+[0x03, 0x10 or 0x55, 0x40, <state>, <level>]
 ```
 * `<state>`:
   * `0x01`: **Discharging** (normal battery operation).
   * `0x02`: **Charging** (connected to the charging cable or dock).
-  * `0x03`: **Fully Charged** (battery at 100% with charging complete). The application keeps the charging indicator active for this state so it remains visible while the mouse is docked and full.
-* `<level>`:
-  * Scale from `0x00` to `0x0a` (`0`..`10`), representing discrete 10% intervals.
-  * Percentage formula: `percentage = level * 10` (e.g., `0x0a` $\rightarrow$ `100%`, `0x08` $\rightarrow$ `80%`).
+  * `0x03`: **Fully Charged**. The application keeps the charging indicator active for this state.
+* `<level>` depends on the vendor prefix:
+  * With `0x10`, values `0x00`..`0x0A` represent 0..10 in 10% intervals; the application multiplies by 10.
+  * With `0x55`, values `0x00`..`0x64` are used directly as percentages.
+
+The application also keeps the charging indicator active while a wired device is selected, regardless of battery state.

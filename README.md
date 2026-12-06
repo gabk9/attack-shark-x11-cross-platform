@@ -17,7 +17,7 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 | Platform | Status |
 |----------|--------|
 | Linux | Original implementation |
-| Windows | Native HID backend tested with the mouse over USB wired and the 2.4 GHz receiver; full regression and release validation remain |
+| Windows | Native HID backend and 1.0.0 portable/installer packages tested with wired USB and the 2.4 GHz receiver |
 | macOS | Not implemented |
 | FreeBSD | Not implemented |
 
@@ -73,10 +73,11 @@ The script writes the portable folder, ZIP, and installer under `dist\windows\`.
 
 Technical documentation and reverse-engineering reports are available in the [`docs/`](docs/README.md) directory.
 
+- [Changelog](changelog.md): Project changes and release notes.
 - [Reverse Engineering Report](docs/REVERSE_ENGINEERING.md): Historical analysis of the vendor software, device reports, and the original Linux implementation.
 - [HID Protocol Reference](docs/hid-protocol.md): Observed Feature and Input Report layouts, checksums, DPI encoding, and battery/charging telemetry.
 
-The reverse-engineering report includes Linux-specific implementation details; those details do not describe the Windows HID transport.
+The reverse-engineering report distinguishes historical Linux-specific details from current shared UI and HID behavior. Windows uses the native HID API; Linux uses hidraw.
 
 ## Feature coverage
 
@@ -105,14 +106,14 @@ The original Linux implementation includes:
 - [x] Low Battery Notification
 - [ ] Macro Support
 
-Windows has a native HID backend and has been tested with the wired and 2.4 GHz connections. Full feature-by-feature regression and release validation are still pending. Bluetooth LE configuration and macro support are not implemented.
+Windows has been hardware-tested over wired USB and 2.4 GHz, and the portable ZIP and installer have been built and smoke-tested. Feature parity is not complete. Bluetooth LE configuration and macro support are not implemented.
 
 ## Development Goals
 
 - [x] Original Linux implementation
-- [x] Native Windows HID backend for wired and 2.4 GHz connections
-- [x] Windows portable and installer build scripts
-- [ ] Complete Windows regression and release validation
+- [x] Native Windows HID backend tested over wired and 2.4 GHz connections
+- [x] Windows portable ZIP and installer packaging
+- [ ] Publish the tagged v1.0.0 release artifacts
 - [ ] Bluetooth LE configuration
 - [ ] macOS and FreeBSD backends
 - [ ] Feature parity across supported platforms

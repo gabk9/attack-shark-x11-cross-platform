@@ -6,7 +6,7 @@
 **Project Origin**: `attack-shark-x11-linux`
 
 > [!NOTE]
-> This report preserves findings from the project's original Linux-focused investigation. The packet observations are about the device protocol; references to hidraw, Linux system paths, timers, and UI behavior describe that Linux implementation and are not a description of the Windows backend. Findings are based on observed hardware and may vary with firmware revisions.
+> This report preserves findings from the project's original Linux-focused investigation and distinguishes them from current behavior. Historical references to hidraw and Linux system paths describe the Linux backend. Current Qt UI behavior is shared; Windows uses the native HID API, while Linux uses hidraw. Packet formats are based on observed hardware and may vary with firmware revisions.
 
 ---
 
@@ -80,29 +80,35 @@ In the Beken protocol:
 * `buf[3] == 0x01`: **STATUS = ERROR / REJECTED**.
 * `buf[4] == 0x04`: Report ID to which the ACK refers (DPI Report `0x04`).
 
-From the analysis of the `AttackShark.exe` disassembly (DPI packet builder routine), **three structural errors** emerged in the packet sent by the original code:
+The vendor disassembly and hardware tests exposed structural errors in the initial Linux driver's DPI packet. The current application-generated layout is:
 
-### 4.2 Actual Structure of the DPI Packet (`Report 0x04`, 64 Bytes)
+### 4.2 Current Project-Generated DPI Packet (`Report 0x04`, 56-byte payload)
+
+The current application constructs a 56-byte payload. Linux sends those 56 bytes; Windows zero-pads the payload to the Feature Report length advertised by the HID collection before calling `HidD_SetFeature`.
 
 | Byte Offset | Value / Function | Description |
 |---|---|---|
-| `0` | `0x04` | Feature Report ID (DPI Configuration) |
-| `1` | `0x09` or `0x10` | Sub-command / Vendor prefix |
-| `2` | `0x01` | Sensor configuration mode |
-| `3` | `0x05` | Total number of configured DPI stages (default: 5) |
-| `4..5` | `0x00, 0x00` | Reserved / Alignment |
-| `6..7` | Bitmask | Flags for extended DPI (> 12,000 DPI) |
-| **`8..13`** | **Encoded DPI values** | **Encoding bytes for the 5 DPI stages (`stage 0..4`)** |
-| `14..15` | `0x00, 0x00` | Padding |
-| `16..21` | High-Stage Flags | Specific flags for the 10,100–12,000 and 20,100–22,000 DPI ranges |
-| `22..23` | `0x00, 0x00` | Padding |
-| **`24`** | **Active Stage (`1..5`)** | **1-based index of the currently selected DPI stage** |
-| `25..49` | `0x00` ... | Advanced sensor parameters (LOD, ripple control, angle snapping) |
-| **`50..51`** | **Big-Endian Checksum (16 bit)** | **16-bit sum computed over bytes `3..49` inclusive** |
-| `52..63` | `0x00` ... | Padding to 64 bytes |
+| `0..2` | `0x04, 0x38, 0x01` | Report ID, vendor header byte, sensor mode |
+| `3` | `0x00` or `0x01` | Angle Snap |
+| `4` | `0x00` or `0x01` | Ripple Control |
+| `5` | `0x1F` | Enable mask for five configurable stages |
+| `6..7` | Stage mask | Duplicate mask; bits 0..4 indicate configured DPI above 12,000; bit 5 is set for stage 6 |
+| `8..12` | Encoded DPI values | Five configurable DPI stages, encoded using `kDpiStepTable` |
+| `13` | `0x81` | Fixed encoding for stage 6 at 22,000 DPI |
+| `14..15` | `0x00, 0x00` | Reserved |
+| `16..20` | High-stage flags | One flag per configurable stage for 10,100–12,000 and 20,100–22,000 DPI ranges |
+| `21` | `0x01` | Fixed high-stage flag for stage 6 |
+| `22..23` | `0x00, 0x00` | Reserved |
+| `24` | Active Stage (`1..5`) | 1-based index of the currently selected configurable stage |
+| `25..48` | Stage Colors | Eight RGB triplets for DPI stages 1..8 |
+| `49` | `0x02` | Lift-Off Distance (LOD = 2 mm) |
+| `50..51` | Big-Endian Checksum | 16-bit sum of bytes `3..49` inclusive |
+| `52..55` | `0x00` ... | Zero padding in the generated payload |
 
-#### Errors corrected compared to the previous code:
-1. **Wrong position of the DPI bytes**: The old code placed the active stage at byte `8` and the DPI values at bytes `9..13`. The mouse firmware, however, requires the DPI values starting at **offset `8`** and the active stage at **offset `24`**.
+This layout is implemented by [`buildDpiAndSensorReport`](../src/device/attackshark_device.cpp). The OS-level Windows report may be longer because it is padded to the collection's advertised report length.
+
+The initial Linux driver was corrected after hardware rejected its first DPI packet:
+1. **Wrong position of the DPI bytes**: The old code placed the active stage at byte `8` and the DPI values at bytes `9..13`. The firmware requires the configurable DPI values starting at **offset `8`** and the active stage at **offset `24`**.
 2. **Non-existent linear formula**: The PixArt PAW3311 sensor does not use a mathematical formula `(DPI / 50) + 1`. It uses a non-linear hardware calibration table (`kDpiStepTable`), where for example:
    * 400 DPI = `0x09`
    * 800 DPI = `0x12`
@@ -110,7 +116,7 @@ From the analysis of the `AttackShark.exe` disassembly (DPI packet builder routi
    * 10000 DPI = `0xEB`
 3. **16-bit Big-Endian checksum**: The firmware validates packet integrity by computing the 16-bit arithmetic sum of bytes `3` through `49`. If the sum in bytes `50` and `51` does not exactly match `(sum >> 8) & 0xFF` and `sum & 0xFF`, the command is discarded with status `0x01`.
 
-By applying the correct structure and the dynamic checksum, the mouse responds immediately:
+With the corrected report and checksum, the mouse responds with:
 ```
 03 10 50 00 04
 ```
@@ -150,11 +156,11 @@ In the `AttackShark.exe` binary, the main dispatcher routine at VMA `0x00496710`
 496777: call   PostMessageW            ; Updates the user interface
 ```
 
-#### Replication in the Linux driver:
+#### Current application handling:
 In [`AttackSharkDevice::parseIncomingReport`](../src/device/attackshark_device.cpp), when the bytes `0x03, 0x10, 0x10, stage` arrive:
 1. The 0-based index `stageIndex = stage1Based - 1` is computed.
 2. The Qt signal `activeDpiStageChanged(stageIndex)` is emitted.
-3. In [`atsx11::onHardwareDpiStageChanged`](../src/ui/atsx11.cpp), the radio button for the corresponding stage is checked in the UI and a status-bar notification displays the DPI value.
+3. In [`atsx11::onHardwareDpiStageChanged`](../src/ui/atsx11.cpp), the radio button for the corresponding stage is checked in the shared UI and a status-bar notification displays the DPI value.
 
 ---
 
@@ -203,6 +209,8 @@ Analyzing the `AttackShark.exe` disassembly at functions `0x00496800` (report ha
    * `buf[4] == 0x0a`: Level 10 $\rightarrow$ $10 \times 10\% = 100\%$.
    The battery was indeed fully charged at 100%. It stays at that value until prolonged use reduces the cell voltage below the 90% threshold, at which point the packet will contain `0x09` (90%).
 
+The current parser supports both the 10-step `0x10` format above and a standard percentage format, `[0x03, 0x55, 0x40, <state>, <percentage 0..100>]`. It also keeps the charging indicator active whenever a wired device is selected.
+
 ---
 
 ## 6. Dual-Mode Management and Cable/Wireless Hot-Swap
@@ -220,12 +228,11 @@ In [`AttackSharkDevice::checkHotplugTransition`](../src/device/attackshark_devic
 
 ---
 
-## 7. Auto-Apply in the Original Linux Implementation
+## 7. Current Auto-Apply Behavior
 
-In the vendor Windows software, some sections required explicitly pressing the "Apply" button (`ms_3_btn_apply_dpi`). The original Linux implementation instead used:
-* All spinboxes and numeric selectors are connected to a 350 ms timer (`m_autoApplyTimer`). As soon as the user stops typing or scrolling, the complete configuration is compiled and sent to the device.
-* Selecting the DPI stage radio buttons or loading a preset profile in *Settings* triggers **immediate** application with 0 ms latency.
-* Full bidirectional synchronization is preserved: any change via the UI updates the mouse, and any press of the physical button on the mouse updates the UI.
+The current Qt UI uses a 350 ms debounce for DPI edits and sliders, and waits until a slider is released before applying. This coalesces rapid changes instead of sending each intermediate value. Polling-rate changes, LED-mode changes, and angle-snap/ripple toggles apply immediately.
+
+Automatic updates send only the report part associated with the changed setting. The explicit Apply action sends the complete configuration, including the default button mapping. Feature Report writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. This UI behavior is shared by Linux and Windows; their HID transport implementations differ.
 
 ---
 
@@ -280,7 +287,7 @@ By querying the Attack Shark X11 with the 15-byte packets generated by the drive
 
 ### 8.4 Stage Color Mapping in Report 0x04 (Bytes 25..48)
 From the analysis of the routine at `0x00497350` in `AttackShark.exe`:
-In the optical sensor configuration packet (Report `0x04`, 64 bytes), bytes 25..48 contain 8 RGB triplets that define the hardware colors associated with each DPI level:
+The application-generated Report `0x04` payload is 56 bytes (Windows pads it to the HID collection's advertised report length). Bytes 25..48 contain eight RGB triplets that define the hardware colors associated with each DPI level:
 * **Bytes 25..27**: Stage 1 = Red (`0xFF, 0x00, 0x00`)
 * **Bytes 28..30**: Stage 2 = Green (`0x00, 0xFF, 0x00`)
 * **Bytes 31..33**: Stage 3 = Blue (`0x00, 0x00, 0xFF`)
@@ -294,10 +301,10 @@ In the optical sensor configuration packet (Report `0x04`, 64 bytes), bytes 25..
 ### 8.5 Automatic Lighting Restoration on Hardware DPI Change
 When the user presses the physical button to change the DPI level during use, the mouse firmware sends the notification report `0x03 0x10 0x10 <stage> 0x00` and autonomously activates the LED in the fixed color of the new level to provide visual feedback.
 However, if the user had set a different custom mode (e.g., *Breathing*, *Neon* or *Disabled*), the mouse would remain stuck on that fixed color.
-The original Linux driver addressed this behavior as follows:
+The current shared UI addresses this behavior as follows:
 1. When the hardware notification arrives, it updates the stage in the UI.
 2. If the active mode is not *Static DPI*, it starts a 1000 ms timer (`m_dpiLedRestoreTimer`).
-3. The user clearly sees the color of the new level for 1 second, after which the driver reapplies Report `0x05`, smoothly and transparently restoring the desired mode.
+3. The user sees the color of the new level for 1 second, after which the application resends Report `0x05` to restore the selected mode.
 
 ---
 
@@ -309,8 +316,8 @@ This table summarizes the original Linux implementation, not feature parity acro
 |---|---|---|
 | **DPI Application** | Failed (`03 10 50 01 04`, hardware error) | Working (`03 10 50 00 04`, positive ACK, PAW3311 configured) |
 | **Physical DPI Button** | Not detected | Real-time synchronization (`0x1010`) with automatic LED restoration |
-| **Battery Reading** | Incorrect (false 10% / unknown format) | Correct (tenths scale, charge/discharge detection `0x1040`) |
+| **Battery Reading** | Incorrect (false 10% / unknown format) | Correct (10-step `0x10` and percentage `0x55` formats, charge/discharge detection) |
 | **USB Wired Mode** | Not recognized (looked for PID `fa55`) | Recognized with priority (`fa61`) and automatic charging state |
 | **RGB LED Control** | Stuck on continuous breathing / broken off | 7 complete modes (Off, Static, Breathing, Neon, Color Breathing, Static DPI, Breathing DPI), RGB color picker and dedicated stage colors |
-| **Parameter Application** | Required clicking the Apply button | Instant and debounced Auto-Apply |
+| **Parameter Application** | Required clicking the Apply button | 350 ms debounced DPI/slider edits, immediate selected settings, and 150 ms report pacing |
 | **Software Architecture** | Monolithic procedural file | Modular C++17 / Qt6 with strong types, testable and documented |
