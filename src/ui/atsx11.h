@@ -11,9 +11,11 @@
 #include <limits>
 
 class QCloseEvent;
+class QEvent;
 class QRadioButton;
 class QSystemTrayIcon;
 class QSpinBox;
+class QWidget;
 class settings;
 
 QT_BEGIN_NAMESPACE
@@ -34,6 +36,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
     void on_btn_apply_clicked();
@@ -66,6 +69,8 @@ private:
     void updateLedColorButton();
     void setupTrayIcon();
     void schedulePendingApply();
+    void installConfigurationInputFilters(QWidget *root);
+    void closeConfigurationPopups();
 
     Ui::atsx11 *ui;
     attackshark::AttackSharkDevice m_device;

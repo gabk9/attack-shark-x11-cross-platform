@@ -58,9 +58,36 @@ cmake --build build --parallel
 cpack --config build/CPackConfig.cmake -G DEB
 ```
 
-The `.deb` is written to `dist/linux/`. On Debian or Ubuntu, install it with
-`sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.0_amd64.deb`.
+The package is written to `dist/linux/`. Debian/Ubuntu users can install the
+`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.0_amd64.deb`.
 The package installs the desktop launcher, application icon, and udev rules.
+
+**Create an Arch package:**
+
+With `makepkg` and the base development tools installed, run:
+
+```sh
+cd packaging/linux/arch
+PKGDEST="$(git rev-parse --show-toplevel)/dist/linux" makepkg --syncdeps --cleanbuild
+```
+
+This builds the `attack-shark-x11-git` package from the latest `main` branch.
+
+**Create an AppImage:**
+
+Install CMake, the Qt development packages (Widgets and DBus), `linuxdeploy`,
+`linuxdeploy-plugin-qt`, and `appimagetool`, with all three AppImage tools
+available on `PATH`. Then run:
+
+```sh
+bash packaging/linux/build-appimage.sh
+```
+
+The AppImage and a separate `70-attackshark.rules` file are written to
+`dist/linux/`. AppImages cannot install udev rules: install the rule manually
+to `/etc/udev/rules.d/` and reconnect the mouse to grant device access. Build
+on the oldest Linux distribution you intend to support, since the system
+glibc is not bundled.
 
 Prebuilt packages will be linked from the project's [GitHub Releases](https://github.com/gabk9/attack-shark-x11-cross-platform/releases) page when published.
 

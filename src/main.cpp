@@ -1,14 +1,41 @@
 #include "ui/atsx11.h"
 #include <QApplication>
 #include <QColor>
+#include <QPainter>
 #include <QPalette>
+#include <QProxyStyle>
+#include <QStyleOptionComboBox>
 #include <QStyleFactory>
 
 namespace {
 
+class StableComboBoxStyle final : public QProxyStyle
+{
+public:
+    explicit StableComboBoxStyle(QStyle *baseStyle)
+        : QProxyStyle(baseStyle)
+    {
+    }
+
+    void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter,
+                     const QWidget *widget = nullptr) const override
+    {
+        if (element == CE_ComboBoxLabel) {
+            if (const auto *comboOption = qstyleoption_cast<const QStyleOptionComboBox *>(option)) {
+                QStyleOptionComboBox stableOption(*comboOption);
+                stableOption.state &= ~State_Sunken;
+                QProxyStyle::drawControl(element, &stableOption, painter, widget);
+                return;
+            }
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+};
+
 void applyDarkTheme(QApplication &app)
 {
-    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    app.setStyle(new StableComboBoxStyle(
+        QStyleFactory::create(QStringLiteral("Fusion"))));
 
     QPalette palette;
     const QColor window(30, 30, 30);

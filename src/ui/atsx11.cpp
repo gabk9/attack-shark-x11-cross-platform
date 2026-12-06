@@ -11,6 +11,9 @@
 #endif
 #include <QColorDialog>
 #include <QAction>
+#include <QAbstractItemView>
+#include <QComboBox>
+#include <QEvent>
 #include <QIcon>
 #include <QMenu>
 #include <QMessageBox>
@@ -45,6 +48,11 @@ atsx11::atsx11(QWidget *parent)
     , m_device(this)
 {
     ui->setupUi(this);
+    installConfigurationInputFilters(ui->grp_dpiStages);
+    installConfigurationInputFilters(ui->grp_sensorPerformance);
+    installConfigurationInputFilters(ui->grp_lightingPower);
+    installConfigurationInputFilters(ui->btn_apply);
+    installConfigurationInputFilters(ui->btn_settings);
 #if defined(Q_OS_WIN)
     setWindowIcon(QIcon(QStringLiteral(":/images/shark.ico")));
 #else
@@ -74,6 +82,7 @@ atsx11::atsx11(QWidget *parent)
         const attackshark::MouseConfig cfg = collectUiConfig();
         if (cfg.colorMode != attackshark::ColorMode::StaticDpi) {
             m_applyInProgress = true;
+            closeConfigurationPopups();
             QString errorMessage;
             const bool ok = m_device.sendColorReport(cfg, &errorMessage);
             m_applyInProgress = false;
@@ -113,11 +122,11 @@ atsx11::atsx11(QWidget *parent)
     }
 
     connect(ui->cbox_pollingrate, &QComboBox::currentIndexChanged, this, [this]() {
-        onUserSettingChanged(true, attackshark::ConfigurationPart::PollingRate);
+        onUserSettingChanged(false, attackshark::ConfigurationPart::PollingRate);
     });
     connect(ui->cbox_colormodes, &QComboBox::currentIndexChanged, this, [this]() {
         updateLedColorButton();
-        onUserSettingChanged(true, attackshark::ConfigurationPart::ColorAndPower);
+        onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
     });
     connect(ui->chbox_anglesnap, &QCheckBox::toggled, this, [this]() {
         onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
@@ -220,6 +229,30 @@ void atsx11::closeEvent(QCloseEvent *event)
     qApp->quit();
 }
 
+bool atsx11::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_applyInProgress) {
+        switch (event->type()) {
+        case QEvent::ContextMenu:
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseMove:
+        case QEvent::ShortcutOverride:
+        case QEvent::TouchBegin:
+        case QEvent::TouchEnd:
+        case QEvent::TouchUpdate:
+        case QEvent::Wheel:
+            return true;
+        default:
+            break;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void atsx11::onHardwareDpiStageChanged(int stageIndex)
 {
     if (stageIndex < 0 || stageIndex >= attackshark::kDpiStagesCount)
@@ -290,7 +323,10 @@ void atsx11::performAutoApply()
     const attackshark::ConfigurationParts parts = m_pendingAutoApplyParts;
     m_pendingAutoApplyParts = 0;
     m_applyInProgress = true;
+    closeConfigurationPopups();
     const attackshark::MouseConfig cfg = collectUiConfig();
+    setDebugStatus(QStringLiteral("Applying settings to mouse\u2026"),
+                   m_device.currentInterfacePath());
     QString errMsg;
     const bool ok = m_device.applyConfiguration(cfg, parts, &errMsg);
     m_applyInProgress = false;
@@ -317,6 +353,25 @@ void atsx11::schedulePendingApply()
         return;
 
     m_autoApplyTimer->start(kAutoApplyDebounceMs);
+}
+
+void atsx11::installConfigurationInputFilters(QWidget *root)
+{
+    root->installEventFilter(this);
+    for (QWidget *widget : root->findChildren<QWidget *>()) {
+        widget->installEventFilter(this);
+        if (auto *comboBox = qobject_cast<QComboBox *>(widget)) {
+            QAbstractItemView *view = comboBox->view();
+            view->installEventFilter(this);
+            view->viewport()->installEventFilter(this);
+        }
+    }
+}
+
+void atsx11::closeConfigurationPopups()
+{
+    for (QComboBox *comboBox : findChildren<QComboBox *>())
+        comboBox->hidePopup();
 }
 
 attackshark::MouseConfig atsx11::collectUiConfig() const
@@ -443,7 +498,7 @@ void atsx11::connectToDevice(const QString &devicePath)
         return;
     }
 
-    ui->btn_apply->setEnabled(true);
+    ui->btn_apply->setEnabled(!m_applyInProgress);
     ui->lbl_batteryinfo->setEnabled(true);
     ui->pbar_batteryinfo->setEnabled(true);
 
@@ -455,7 +510,7 @@ void atsx11::connectToDevice(const QString &devicePath)
 
 void atsx11::onConnectionModeChanged(bool isWired, const QString &interfacePath)
 {
-    ui->btn_apply->setEnabled(true);
+    ui->btn_apply->setEnabled(!m_applyInProgress);
     ui->lbl_batteryinfo->setEnabled(true);
     ui->pbar_batteryinfo->setEnabled(true);
 
@@ -516,7 +571,7 @@ void atsx11::on_btn_apply_clicked()
     m_pendingAutoApplyParts = 0;
     const attackshark::MouseConfig cfg = collectUiConfig();
     m_applyInProgress = true;
-    ui->btn_apply->setEnabled(false);
+    closeConfigurationPopups();
     setDebugStatus(QStringLiteral("Flashing configuration to mouse\u2026"),
                    m_device.currentInterfacePath());
     QCoreApplication::processEvents();
@@ -524,7 +579,6 @@ void atsx11::on_btn_apply_clicked()
     QString errMsg;
     const bool ok = m_device.applyConfiguration(cfg, &errMsg);
     m_applyInProgress = false;
-    ui->btn_apply->setEnabled(true);
 
     if (!ok) {
         setDebugStatus(
@@ -679,6 +733,7 @@ void atsx11::on_btn_settings_clicked()
 {
     if (!m_settingsDialog) {
         m_settingsDialog = new settings(this);
+        installConfigurationInputFilters(m_settingsDialog);
         connect(m_settingsDialog, &settings::deviceSelected,
                 this, &atsx11::onSettingsDeviceSelected);
         connect(m_settingsDialog, &settings::minimizeToTrayChanged,

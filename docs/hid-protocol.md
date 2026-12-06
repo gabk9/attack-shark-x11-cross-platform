@@ -168,8 +168,8 @@ the write. The application waits for a successful ACK matching the report ID bef
 configuration write as applied. A missing ACK or non-zero status means the setting was not confirmed.
 
 Automatic updates send only the report associated with the changed setting (DPI/sensor `0x04`,
-LED/power `0x05`, or polling rate `0x06`). DPI and slider edits are debounced by 350 ms; polling
-rate, LED mode, and sensor toggles apply immediately. The explicit Apply action sends the complete
+LED/power `0x05`, or polling rate `0x06`). DPI, slider, polling-rate, and LED-mode edits are
+debounced by 350 ms; sensor toggles apply immediately. The explicit Apply action sends the complete
 configuration, including the default button mapping in report `0x08`. Feature Report transmissions
 are paced by at least 150 ms.
 
