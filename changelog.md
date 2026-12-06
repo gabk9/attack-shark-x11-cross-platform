@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes to Attack Shark X11 Cross-Platform are recorded here.
+
+## 1.0.0 - 2026-12-06
+
+### Added
+
+- Native Windows HID support for the mouse over wired USB and the 2.4 GHz receiver.
+- Windows portable ZIP and per-user installer packaging, including the application icon and required runtime dependencies.
+- Windows battery and charging status, DPI-stage synchronization, and automatic switching between wired and wireless connections.
+
+### Changed
+
+- Standardized the application executable name to `attack-shark-x11` on Linux and Windows.
+- Debounced slider and DPI changes so rapid edits are applied after 350 ms without further interaction.
+- Added pacing between HID feature reports to reduce failures when settings are applied in quick succession.
+
+### Fixed
+
+- Prevented the Windows packaging dependency scan from spending excessive time converting paths for system DLLs; added scan progress output.
+- Embedded the Windows application icon and built the Windows executable without a console window.
+
+### Limitations
+
+- Configuration over Bluetooth LE is not implemented.
+- Macro support is not implemented.
+- macOS and FreeBSD backends are not implemented.
