@@ -5,7 +5,7 @@
         <file>../../assets/lightning.png</file>
         <file>../../assets/wgear.png</file>
         <file>../../assets/ats-icon-white.png</file>
-        <file>../../packaging/linux/icons/attack-shark-x11.png</file>
+        <file alias="attack-shark-x11.png">../../packaging/linux/icons/attack-shark-x11.png</file>
         <file alias="shark.ico">../../packaging/windows/icons/shark.ico</file>
     </qresource>
     <qresource prefix="/"/>

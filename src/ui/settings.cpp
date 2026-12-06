@@ -46,7 +46,7 @@ bool setAutostart(bool enabled)
         << "Type=Application\n"
         << "Name=Attack Shark X11\n"
         << "Exec=" << QCoreApplication::applicationFilePath() << " --minimized\n"
-        << "Icon=attackshark-x11\n"
+        << "Icon=attack-shark-x11\n"
         << "Terminal=false\n"
         << "X-GNOME-Autostart-enabled=true\n";
     return true;

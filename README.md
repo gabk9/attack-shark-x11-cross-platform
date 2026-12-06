@@ -47,6 +47,21 @@ cmake --build build
 ./build/attack-shark-x11
 ```
 
+**Create a Debian package:**
+
+Install CMake, a C++ compiler, the Qt 5 or Qt 6 development packages (Widgets
+and DBus), and `dpkg-deb`. Then run:
+
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+cpack --config build/CPackConfig.cmake -G DEB
+```
+
+The `.deb` is written to `dist/linux/`. On Debian or Ubuntu, install it with
+`sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.0_amd64.deb`.
+The package installs the desktop launcher, application icon, and udev rules.
+
 Prebuilt packages will be linked from the project's [GitHub Releases](https://github.com/gabk9/attack-shark-x11-cross-platform/releases) page when published.
 
 ### Windows

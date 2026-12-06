@@ -169,7 +169,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
     )
 
-    install(FILES packaging/linux/icons/attackshark-x11.png
+    install(FILES packaging/linux/icons/attack-shark-x11.png
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps
     )
 
@@ -220,14 +220,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         endif()
     endif()
 
-    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "libc6 (>= 2.34), libqt6widgets6 (>= 6.4.2), libqt6dbus6 (>= 6.4.2)"
+        "libc6, libqt${QT_VERSION_MAJOR}widgets${QT_VERSION_MAJOR}, libqt${QT_VERSION_MAJOR}dbus${QT_VERSION_MAJOR}"
     )
 
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     set(CPACK_GENERATOR "DEB")
+    set(CPACK_PACKAGE_DIRECTORY "${PROJECT_SOURCE_DIR}/dist/linux")
 
     include(CPack)
 
