@@ -1,0 +1,37 @@
+pkgname=attack-shark-x11-git
+pkgver=1.0.0.r99.ga233acf
+pkgrel=1
+pkgdesc="Cross-platform configuration utility for the Attack Shark X11 mouse"
+arch=('x86_64')
+url="https://github.com/gabk9/attack-shark-x11-cross-platform"
+license=('Apache-2.0')
+depends=('qt6-base')
+makedepends=('cmake' 'gcc')
+provides=('attack-shark-x11')
+conflicts=('attack-shark-x11')
+source=("attack-shark-x11::git+https://github.com/gabk9/attack-shark-x11-cross-platform.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$srcdir/attack-shark-x11"
+    local project_version
+    project_version="$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+(\.[0-9]+)+)[[:space:]]*$/\1/p' CMakeLists.txt | head -n 1)"
+    printf '%s.r%s.g%s' \
+        "$project_version" \
+        "$(git rev-list --count HEAD)" \
+        "$(git rev-parse --short HEAD)"
+}
+
+build() {
+    cd "$srcdir/attack-shark-x11"
+    cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build --parallel
+}
+
+package() {
+    cd "$srcdir/attack-shark-x11"
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
