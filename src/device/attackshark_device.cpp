@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QTimer>
 
 #include <algorithm>
 #include <cerrno>
@@ -18,7 +19,6 @@
 #include <vector>
 
 #if defined(Q_OS_WIN)
-    #include <QTimer>
     #include <windows.h>
     #include <cfgmgr32.h>
     #include <hidsdi.h>
@@ -71,13 +71,6 @@ constexpr int kHotplugCheckIntervalMs = 500;
 #else
 constexpr int kHotplugCheckIntervalMs = 2000;
 #endif
-
-void waitForInterReportDelay()
-{
-    QEventLoop waitLoop;
-    QTimer::singleShot(kInterReportDelayMs, &waitLoop, &QEventLoop::quit);
-    waitLoop.exec();
-}
 
 struct HidDeviceEntry {
     QString path;
@@ -1055,6 +1048,7 @@ bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
         return false;
     }
 
+    waitForInterReportDelay();
     onDeviceReadyRead();
 
     const int reportId = static_cast<int>(data[0]);
@@ -1083,6 +1077,7 @@ bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
     timeout.start(kCommandAckTimeoutMs);
     waitLoop.exec();
     disconnect(ackConnection);
+    m_lastFeatureReportTime.restart();
 
     if (!receivedAck) {
         if (errorMessage) {
@@ -1105,6 +1100,20 @@ bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
     return true;
 }
 
+void AttackSharkDevice::waitForInterReportDelay()
+{
+    if (!m_lastFeatureReportTime.isValid())
+        return;
+
+    const qint64 remainingMs = kInterReportDelayMs - m_lastFeatureReportTime.elapsed();
+    if (remainingMs <= 0)
+        return;
+
+    QEventLoop waitLoop;
+    QTimer::singleShot(static_cast<int>(remainingMs), &waitLoop, &QEventLoop::quit);
+    waitLoop.exec();
+}
+
 bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *errorMessage)
 {
     return applyConfiguration(config, kAllConfigurationParts, errorMessage);
@@ -1119,17 +1128,9 @@ bool AttackSharkDevice::applyConfiguration(
         return false;
     }
 
-    bool sentReport = false;
-    const auto waitBeforeNextReport = [&sentReport]() {
-        if (sentReport)
-            waitForInterReportDelay();
-        sentReport = true;
-    };
-
     if (includesConfigurationPart(parts, ConfigurationPart::DpiAndSensor)) {
         uint8_t dpiReport[56];
         buildDpiAndSensorReport(config, dpiReport);
-        waitBeforeNextReport();
         if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
             return false;
     }
@@ -1137,7 +1138,6 @@ bool AttackSharkDevice::applyConfiguration(
     if (includesConfigurationPart(parts, ConfigurationPart::ColorAndPower)) {
         uint8_t colorReport[15];
         buildColorAndPowerReport(config, colorReport);
-        waitBeforeNextReport();
         if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
             return false;
     }
@@ -1145,7 +1145,6 @@ bool AttackSharkDevice::applyConfiguration(
     if (includesConfigurationPart(parts, ConfigurationPart::PollingRate)) {
         uint8_t pollingReport[9];
         buildPollingReport(config.pollingRate, pollingReport);
-        waitBeforeNextReport();
         if (!sendFeatureReportAndWaitForAck(pollingReport, sizeof(pollingReport), errorMessage))
             return false;
     }
@@ -1153,7 +1152,6 @@ bool AttackSharkDevice::applyConfiguration(
     if (includesConfigurationPart(parts, ConfigurationPart::ButtonMapping)) {
         uint8_t buttonReport[59];
         buildDefaultButtonMappingReport(buttonReport);
-        waitBeforeNextReport();
         if (!sendFeatureReportAndWaitForAck(buttonReport, sizeof(buttonReport), errorMessage))
             return false;
     }

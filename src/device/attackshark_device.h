@@ -3,6 +3,7 @@
 
 #include "../core/types.h"
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QObject>
 #include <QPair>
@@ -67,6 +68,7 @@ private:
     bool sendFeatureReport(const uint8_t *data, size_t length, QString *errorMessage = nullptr);
     bool sendFeatureReportAndWaitForAck(const uint8_t *data, size_t length,
                                         QString *errorMessage = nullptr);
+    void waitForInterReportDelay();
     void parseIncomingReport(const uint8_t *buf, int length);
 
 #if defined(Q_OS_WIN)
@@ -88,6 +90,7 @@ private:
     QString m_interfacePath;
     bool m_connected = false;
     bool m_isWired = false;
+    QElapsedTimer m_lastFeatureReportTime;
     QTimer *m_hotplugTimer = nullptr;
     BatteryStatus m_lastBattery;
 };

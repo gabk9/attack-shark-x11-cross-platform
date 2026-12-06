@@ -24,7 +24,6 @@ namespace {
 constexpr auto kSettingsOrg = "AttackShark";
 constexpr auto kSettingsApp = "X11";
 constexpr int kAutoApplyDebounceMs = 350;
-constexpr int kDpiAutoApplyDebounceMs = 50;
 constexpr int kLowBatteryThreshold = 20;
 constexpr int kCriticalBatteryThreshold = 5;
 constexpr int kLowBatteryTimeoutMs = 10000;
@@ -269,13 +268,7 @@ void atsx11::onUserSettingChanged(bool immediate, attackshark::ConfigurationPart
             m_autoApplyTimer->stop();
         performAutoApply();
     } else {
-        const bool dpiOnly =
-            includesConfigurationPart(m_pendingAutoApplyParts, attackshark::ConfigurationPart::DpiAndSensor)
-            && m_pendingAutoApplyParts
-                == attackshark::configurationPart(attackshark::ConfigurationPart::DpiAndSensor);
-        m_autoApplyTimer->start(dpiOnly
-            ? kDpiAutoApplyDebounceMs
-            : kAutoApplyDebounceMs);
+        m_autoApplyTimer->start(kAutoApplyDebounceMs);
     }
 }
 
@@ -323,12 +316,7 @@ void atsx11::schedulePendingApply()
     if (m_pendingAutoApplyParts == 0)
         return;
 
-    const bool dpiOnly =
-        m_pendingAutoApplyParts
-        == attackshark::configurationPart(attackshark::ConfigurationPart::DpiAndSensor);
-    m_autoApplyTimer->start(dpiOnly
-        ? kDpiAutoApplyDebounceMs
-        : kAutoApplyDebounceMs);
+    m_autoApplyTimer->start(kAutoApplyDebounceMs);
 }
 
 attackshark::MouseConfig atsx11::collectUiConfig() const
