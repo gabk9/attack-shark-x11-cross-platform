@@ -85,8 +85,15 @@ bash packaging/linux/build-appimage.sh
 
 The AppImage and a separate `70-attackshark.rules` file are written to
 `dist/linux/`. AppImages cannot install udev rules: install the rule manually
-to `/etc/udev/rules.d/` and reconnect the mouse to grant device access. Build
-on the oldest Linux distribution you intend to support, since the system
+and reconnect the mouse to grant device access:
+
+```sg
+sudo install -Dm644 dist/linux/70-attackshark.rules /etc/udev/rules.d/70-attackshark.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
+Build on the oldest Linux distribution you intend to support, since the system
 glibc is not bundled.
 
 Prebuilt packages will be linked from the project's [GitHub Releases](https://github.com/gabk9/attack-shark-x11-cross-platform/releases) page when published.
