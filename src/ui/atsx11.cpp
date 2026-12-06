@@ -59,6 +59,9 @@ atsx11::atsx11(QWidget *parent)
     connect(m_autoApplyTimer, &QTimer::timeout, this, &atsx11::performAutoApply);
 
     for (QSlider *slider : findChildren<QSlider *>()) {
+        connect(slider, &QSlider::sliderPressed, this, [this]() {
+            m_autoApplyTimer->stop();
+        });
         connect(slider, &QSlider::sliderReleased, this, &atsx11::schedulePendingApply);
     }
 
