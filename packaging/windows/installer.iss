@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "2.1.0"
+  #define AppVersion "1.0.0"
 #endif
 
 #define AppName "Attack Shark X11"

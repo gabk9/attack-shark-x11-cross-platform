@@ -74,6 +74,14 @@ if ($compilerMatch.Success -and $compilerMatch.Groups[1].Value -match '(?i)mingw
             $runtimeSourceDirs += (Resolve-Path -LiteralPath $compilerBinDir).Path
         }
     }
+    $runtimeSourceDirsUnix = foreach ($runtimeSourceDir in $runtimeSourceDirs) {
+        $unixPath = (& $cygpath.Source -u $runtimeSourceDir).Trim()
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not convert runtime directory '$runtimeSourceDir' to an MSYS path."
+        }
+        $unixPath.TrimEnd("/")
+    }
+
     $pendingBinaries = [System.Collections.Generic.Queue[string]]::new()
     $processedBinaries = [System.Collections.Generic.HashSet[string]]::new(
         [System.StringComparer]::OrdinalIgnoreCase
@@ -92,6 +100,7 @@ if ($compilerMatch.Success -and $compilerMatch.Groups[1].Value -match '(?i)mingw
             continue
         }
 
+        Write-Host "Scanning runtime dependencies: $([System.IO.Path]::GetFileName($binary))"
         $dependencies = & $ldd.Source $binary 2>&1
         if ($LASTEXITCODE -ne 0 -or ($dependencies -match "not found")) {
             throw "Could not resolve runtime dependencies for '$binary'."
@@ -102,18 +111,26 @@ if ($compilerMatch.Success -and $compilerMatch.Groups[1].Value -match '(?i)mingw
                 continue
             }
 
-            $dependencyPath = (& $cygpath.Source -w $Matches.path).Trim()
             $isRuntimeDependency = $false
-            foreach ($runtimeSourceDir in $runtimeSourceDirs) {
-                if ($dependencyPath.StartsWith(
-                        $runtimeSourceDir,
+            foreach ($runtimeSourceDirUnix in $runtimeSourceDirsUnix) {
+                if ($Matches.path.StartsWith(
+                        "$runtimeSourceDirUnix/",
                         [System.StringComparison]::OrdinalIgnoreCase
                     )) {
                     $isRuntimeDependency = $true
                     break
                 }
             }
-            if (-not $isRuntimeDependency -or -not (Test-Path -LiteralPath $dependencyPath)) {
+            if (-not $isRuntimeDependency) {
+                continue
+            }
+
+            $dependencyUnixPath = $Matches.path
+            $dependencyPath = (& $cygpath.Source -w $dependencyUnixPath).Trim()
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not convert runtime dependency '$dependencyUnixPath' to a Windows path."
+            }
+            if (-not (Test-Path -LiteralPath $dependencyPath)) {
                 continue
             }
 
