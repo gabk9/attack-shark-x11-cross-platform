@@ -169,8 +169,6 @@ Windows has been hardware-tested over wired USB and 2.4 GHz, and the portable ZI
 - [x] Original Linux implementation
 - [x] Native Windows HID backend tested over wired and 2.4 GHz connections
 - [x] Windows portable ZIP and installer packaging
-- [x] Publish v1.0.0 release artifacts
-- [ ] Publish v1.0.1 release artifacts
 - [ ] Bluetooth LE configuration
 - [ ] macOS and FreeBSD backends
 - [ ] Feature parity across supported platforms
