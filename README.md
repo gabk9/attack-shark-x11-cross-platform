@@ -53,10 +53,14 @@ cmake --build build
 Install CMake, a C++ compiler, the Qt 5 or Qt 6 development packages (Widgets
 and DBus), and `dpkg-deb`. Then run:
 
+Use a Linux-specific build directory rather than the Windows `build/` directory:
+CMake caches absolute paths and the build generator, so a cache cannot be reused
+between Windows and WSL.
+
 ```sh
-cmake -S . -B build
-cmake --build build --parallel
-cpack --config build/CPackConfig.cmake -G DEB
+cmake -S . -B build/linux-deb
+cmake --build build/linux-deb --parallel
+cpack --config build/linux-deb/CPackConfig.cmake -G DEB
 ```
 
 The package is written to `dist/linux/`. Debian/Ubuntu users can install the
@@ -68,19 +72,21 @@ The package installs the desktop launcher, application icon, and udev rules.
 With `makepkg` and the base development tools installed, run:
 
 ```sh
+mkdir -p dist/linux
+cp packaging/linux/arch/PKGBUILD dist/linux/PKGBUILD
 cd packaging/linux/arch
 PKGDEST="$(git rev-parse --show-toplevel)/dist/linux" makepkg --syncdeps --cleanbuild
 ```
 
-This builds the `attack-shark-x11-git` package from the latest `main` branch.
+This places a copy of the `PKGBUILD` and the built `attack-shark-x11-git`
+package in `dist/linux/`. The package is built from the latest `main` branch.
 
 **Create an AppImage:**
 
-Install CMake, the Qt development packages (Widgets and DBus), `linuxdeploy`,
-`linuxdeploy-plugin-qt`, and `appimagetool`, with all three AppImage tools
-available on `PATH`. Then run:
+On Arch Linux or Arch WSL, install the build dependencies and build the package:
 
 ```sh
+sudo pacman -S --needed base-devel cmake qt6-base
 bash packaging/linux/build-appimage.sh
 ```
 
