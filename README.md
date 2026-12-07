@@ -60,7 +60,7 @@ cpack --config build/CPackConfig.cmake -G DEB
 ```
 
 The package is written to `dist/linux/`. Debian/Ubuntu users can install the
-`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.0_amd64.deb`.
+`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.1_amd64.deb`.
 The package installs the desktop launcher, application icon, and udev rules.
 
 **Create an Arch package:**
@@ -163,7 +163,8 @@ Windows has been hardware-tested over wired USB and 2.4 GHz, and the portable ZI
 - [x] Original Linux implementation
 - [x] Native Windows HID backend tested over wired and 2.4 GHz connections
 - [x] Windows portable ZIP and installer packaging
-- [ ] Publish the tagged v1.0.0 release artifacts
+- [x] Publish v1.0.0 release artifacts
+- [ ] Publish v1.0.1 release artifacts
 - [ ] Bluetooth LE configuration
 - [ ] macOS and FreeBSD backends
 - [ ] Feature parity across supported platforms
