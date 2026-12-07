@@ -17,7 +17,11 @@
 #include <QIcon>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QSettings>
+#include <QSlider>
+#include <QStyle>
+#include <QStyleOptionSlider>
 #include <QSystemTrayIcon>
 #include <algorithm>
 #include <limits>
@@ -213,6 +217,67 @@ bool atsx11::eventFilter(QObject *watched, QEvent *event)
             break;
         }
     }
+
+    auto *slider = qobject_cast<QSlider *>(watched);
+    if (slider && event->type() == QEvent::MouseButtonPress) {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        if (mouseEvent->button() == Qt::LeftButton) {
+            QStyleOptionSlider option;
+            option.initFrom(slider);
+            option.orientation = slider->orientation();
+            option.minimum = slider->minimum();
+            option.maximum = slider->maximum();
+            option.sliderPosition = slider->sliderPosition();
+            option.sliderValue = slider->value();
+            option.singleStep = slider->singleStep();
+            option.pageStep = slider->pageStep();
+            option.tickPosition = slider->tickPosition();
+            option.tickInterval = slider->tickInterval();
+            option.upsideDown = slider->orientation() == Qt::Horizontal
+                ? (slider->invertedAppearance()
+                   != (slider->layoutDirection() == Qt::RightToLeft))
+                : !slider->invertedAppearance();
+            option.subControls = QStyle::SC_All;
+
+            QStyle *style = slider->style();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const QPoint clickPosition = mouseEvent->position().toPoint();
+#else
+            const QPoint clickPosition = mouseEvent->pos();
+#endif
+            const QRect handleRect = style->subControlRect(
+                QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, slider);
+            if (!handleRect.contains(clickPosition)) {
+                option.sliderPosition = slider->minimum();
+                option.sliderValue = slider->minimum();
+                const QRect minimumHandle = style->subControlRect(
+                    QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, slider);
+                option.sliderPosition = slider->maximum();
+                option.sliderValue = slider->maximum();
+                const QRect maximumHandle = style->subControlRect(
+                    QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, slider);
+
+                const bool horizontal = slider->orientation() == Qt::Horizontal;
+                const int minimumCenter = horizontal
+                    ? minimumHandle.center().x() : minimumHandle.center().y();
+                const int maximumCenter = horizontal
+                    ? maximumHandle.center().x() : maximumHandle.center().y();
+                const int trackStart = std::min(minimumCenter, maximumCenter);
+                const int trackSpan = std::abs(maximumCenter - minimumCenter);
+                const int clickCoordinate = horizontal
+                    ? clickPosition.x() : clickPosition.y();
+                if (trackSpan > 0) {
+                    const int position = std::clamp(
+                        clickCoordinate - trackStart, 0, trackSpan);
+                    slider->setValue(QStyle::sliderValueFromPosition(
+                        slider->minimum(), slider->maximum(), position, trackSpan,
+                        option.upsideDown));
+                }
+                return true;
+            }
+        }
+    }
+
     return QMainWindow::eventFilter(watched, event);
 }
 
