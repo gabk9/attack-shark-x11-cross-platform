@@ -8,7 +8,6 @@ Notable changes to Attack Shark X11 Cross-Platform are recorded here.
 
 - Removed automatic writes to the mouse. Settings edits and loaded profiles now require an explicit click on **Apply Settings**.
 - Loading a profile updates the app's configuration without applying it to the device.
-- Physical DPI-button notifications update the displayed active stage without triggering an automatic LED report.
 
 ### Fixed
 
