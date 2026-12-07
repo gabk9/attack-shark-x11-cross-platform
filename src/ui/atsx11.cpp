@@ -18,7 +18,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QSettings>
-#include <QSlider>
 #include <QSystemTrayIcon>
 #include <algorithm>
 #include <limits>
@@ -26,7 +25,6 @@
 namespace {
 constexpr auto kSettingsOrg = "AttackShark";
 constexpr auto kSettingsApp = "X11";
-constexpr int kAutoApplyDebounceMs = 350;
 constexpr int kLowBatteryThreshold = 20;
 constexpr int kCriticalBatteryThreshold = 5;
 constexpr int kLowBatteryTimeoutMs = 10000;
@@ -61,41 +59,6 @@ atsx11::atsx11(QWidget *parent)
     ui->btn_settings->setIcon(QIcon(QStringLiteral(":/images/assets/wgear.png")));
     ui->lbl_isCharging->setPixmap(QPixmap());
 
-    m_autoApplyTimer = new QTimer(this);
-    m_autoApplyTimer->setSingleShot(true);
-    connect(m_autoApplyTimer, &QTimer::timeout, this, &atsx11::performAutoApply);
-
-    for (QSlider *slider : findChildren<QSlider *>()) {
-        connect(slider, &QSlider::sliderPressed, this, [this]() {
-            m_autoApplyTimer->stop();
-        });
-        connect(slider, &QSlider::sliderReleased, this, &atsx11::schedulePendingApply);
-    }
-
-    m_dpiLedRestoreTimer = new QTimer(this);
-    m_dpiLedRestoreTimer->setSingleShot(true);
-    connect(m_dpiLedRestoreTimer, &QTimer::timeout, this, [this]() {
-        if (m_applyInProgress) {
-            m_dpiLedRestoreTimer->start(kAutoApplyDebounceMs);
-            return;
-        }
-        const attackshark::MouseConfig cfg = collectUiConfig();
-        if (cfg.colorMode != attackshark::ColorMode::StaticDpi) {
-            m_applyInProgress = true;
-            closeConfigurationPopups();
-            QString errorMessage;
-            const bool ok = m_device.sendColorReport(cfg, &errorMessage);
-            m_applyInProgress = false;
-            if (!ok) {
-                setDebugStatus(
-                    QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>")
-                        .arg(errorMessage),
-                    m_device.currentInterfacePath());
-            }
-            schedulePendingApply();
-        }
-    });
-
     m_stageRadios = {
         ui->radio_dpiStage1,
         ui->radio_dpiStage2,
@@ -114,25 +77,25 @@ atsx11::atsx11(QWidget *parent)
     for (int i = 0; i < attackshark::kDpiStagesCount; ++i) {
         connect(m_stageRadios[i], &QRadioButton::toggled, this, [this](bool checked) {
             if (checked)
-                onUserSettingChanged(false, attackshark::ConfigurationPart::DpiAndSensor);
+                onUserSettingChanged();
         });
         connect(m_stageSpins[i], &QSpinBox::valueChanged, this, [this]() {
-            onUserSettingChanged(false, attackshark::ConfigurationPart::DpiAndSensor);
+            onUserSettingChanged();
         });
     }
 
     connect(ui->cbox_pollingrate, &QComboBox::currentIndexChanged, this, [this]() {
-        onUserSettingChanged(false, attackshark::ConfigurationPart::PollingRate);
+        onUserSettingChanged();
     });
     connect(ui->cbox_colormodes, &QComboBox::currentIndexChanged, this, [this]() {
         updateLedColorButton();
-        onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
+        onUserSettingChanged();
     });
     connect(ui->chbox_anglesnap, &QCheckBox::toggled, this, [this]() {
-        onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
+        onUserSettingChanged();
     });
     connect(ui->chbox_rippleCTRL, &QCheckBox::toggled, this, [this]() {
-        onUserSettingChanged(true, attackshark::ConfigurationPart::DpiAndSensor);
+        onUserSettingChanged();
     });
 
     connect(&m_device, &attackshark::AttackSharkDevice::batteryStatusChanged,
@@ -271,88 +234,19 @@ void atsx11::onHardwareDpiStageChanged(int stageIndex)
             .arg(stageIndex + 1)
             .arg(activeDpi),
         m_device.currentInterfacePath());
-
-    // When the physical DPI button is pressed on the mouse, the firmware autonomously
-    // turns the LED to the stage indicator color.
-    // If the configured mode is StaticDpi, that's already what the user wants.
-    // Otherwise (Breathing, Neon, Static, Disabled, BreathingDpi), we let the user
-    // see the stage indicator for 1 second, then restore their configured lighting effect.
-    const auto mode = static_cast<attackshark::ColorMode>(ui->cbox_colormodes->currentIndex());
-    if (mode != attackshark::ColorMode::StaticDpi) {
-        m_dpiLedRestoreTimer->start(1000);
-    }
 }
 
-void atsx11::onUserSettingChanged(bool immediate, attackshark::ConfigurationPart part)
+void atsx11::onUserSettingChanged()
 {
     if (m_isLoadingSettings || m_isHardwareUpdating)
         return;
 
     updateInfoLabels();
     saveSettings();
-
-    if (!m_device.isConnected())
-        return;
-
-    m_pendingAutoApplyParts |= attackshark::configurationPart(part);
-
-    if (immediate) {
-        if (m_autoApplyTimer->isActive())
-            m_autoApplyTimer->stop();
-        performAutoApply();
-    } else {
-        m_autoApplyTimer->start(kAutoApplyDebounceMs);
+    if (m_device.isConnected()) {
+        setDebugStatus(QStringLiteral(
+            "Changes saved locally. Click Apply Settings to send them to the mouse."));
     }
-}
-
-void atsx11::performAutoApply()
-{
-    if (m_isLoadingSettings || m_isHardwareUpdating || !m_device.isConnected())
-        return;
-    if (m_applyInProgress || m_pendingAutoApplyParts == 0)
-        return;
-
-    const auto sliders = findChildren<QSlider *>();
-    if (std::any_of(sliders.cbegin(), sliders.cend(), [](const QSlider *slider) {
-            return slider->isSliderDown();
-        })) {
-        m_autoApplyTimer->start(kAutoApplyDebounceMs);
-        return;
-    }
-
-    const attackshark::ConfigurationParts parts = m_pendingAutoApplyParts;
-    m_pendingAutoApplyParts = 0;
-    m_applyInProgress = true;
-    closeConfigurationPopups();
-    const attackshark::MouseConfig cfg = collectUiConfig();
-    setDebugStatus(QStringLiteral("Applying settings to mouse\u2026"),
-                   m_device.currentInterfacePath());
-    QString errMsg;
-    const bool ok = m_device.applyConfiguration(cfg, parts, &errMsg);
-    m_applyInProgress = false;
-
-    if (ok) {
-        saveSettings();
-        setDebugStatus(
-            QStringLiteral("<span style='color:#51cf66;'>Applied to %1 (Stage %2 — %3 DPI)</span>")
-                .arg(deviceTagHtml())
-                .arg(cfg.activeDpiStage + 1)
-                .arg(cfg.activeDpiValue()),
-            m_device.currentInterfacePath());
-    } else {
-        setDebugStatus(
-            QStringLiteral("<span style='color:#ff6b6b;'>Auto-apply error: %1</span>").arg(errMsg),
-            m_device.currentInterfacePath());
-    }
-    schedulePendingApply();
-}
-
-void atsx11::schedulePendingApply()
-{
-    if (m_pendingAutoApplyParts == 0)
-        return;
-
-    m_autoApplyTimer->start(kAutoApplyDebounceMs);
 }
 
 void atsx11::installConfigurationInputFilters(QWidget *root)
@@ -439,7 +333,7 @@ void atsx11::on_btn_ledColor_clicked()
     if (chosen.isValid()) {
         m_ledColor = chosen;
         updateLedColorButton();
-        onUserSettingChanged(true, attackshark::ConfigurationPart::ColorAndPower);
+        onUserSettingChanged();
     }
 }
 
@@ -562,13 +456,9 @@ void atsx11::on_btn_apply_clicked()
             QStringLiteral("No device connected. Open 'Device & Profiles' to select your mouse."));
         return;
     }
-    if (m_applyInProgress) {
-        m_pendingAutoApplyParts |= attackshark::kAllConfigurationParts;
+    if (m_applyInProgress)
         return;
-    }
 
-    m_autoApplyTimer->stop();
-    m_pendingAutoApplyParts = 0;
     const attackshark::MouseConfig cfg = collectUiConfig();
     m_applyInProgress = true;
     closeConfigurationPopups();
@@ -586,7 +476,6 @@ void atsx11::on_btn_apply_clicked()
             m_device.currentInterfacePath());
         QMessageBox::warning(this, QStringLiteral("Configuration Error"),
             QStringLiteral("Failed to apply settings to the selected device:\n%1").arg(errMsg));
-        schedulePendingApply();
         return;
     }
 
@@ -597,7 +486,6 @@ void atsx11::on_btn_apply_clicked()
             .arg(deviceTagHtml())
             .arg(cfg.activeDpiValue()),
         m_device.currentInterfacePath());
-    schedulePendingApply();
 }
 
 void atsx11::sendLowBatteryNotification(int percentage)
@@ -714,19 +602,19 @@ void atsx11::on_sld_keyresptime_valueChanged(int value)
         ui->sld_keyresptime->blockSignals(false);
     }
     ui->lbl_kreptimeValueDisplay->setText(QStringLiteral("%1 ms").arg(value));
-    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
+    onUserSettingChanged();
 }
 
 void atsx11::on_sldr_sleeptime_valueChanged(int value)
 {
     ui->lbl_sleepTimerValue->setText(QStringLiteral("Sleep: %1 min").arg(value));
-    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
+    onUserSettingChanged();
 }
 
 void atsx11::on_sldr_deepSleepTime_valueChanged(int value)
 {
     ui->lbl_deepsleeptimeValue->setText(QStringLiteral("Deep Sleep: %1 min").arg(value));
-    onUserSettingChanged(false, attackshark::ConfigurationPart::ColorAndPower);
+    onUserSettingChanged();
 }
 
 void atsx11::on_btn_settings_clicked()
@@ -738,8 +626,8 @@ void atsx11::on_btn_settings_clicked()
                 this, &atsx11::onSettingsDeviceSelected);
         connect(m_settingsDialog, &settings::minimizeToTrayChanged,
                 this, &atsx11::updateTrayVisibility);
-        connect(m_settingsDialog, &settings::profileApplied,
-                this, &atsx11::reloadSettingsUi);
+        connect(m_settingsDialog, &settings::profileLoaded,
+                this, &atsx11::onProfileLoaded);
     }
     m_settingsDialog->show();
     m_settingsDialog->raise();
@@ -751,16 +639,10 @@ void atsx11::onSettingsDeviceSelected(const QString &devicePath)
     connectToDevice(devicePath);
 }
 
-void atsx11::reloadSettingsUi(const QString &profileName)
+void atsx11::onProfileLoaded(const QString &profileName)
 {
     loadSettings();
-    if (!m_device.isConnected()) {
-        QMessageBox::warning(m_settingsDialog, QStringLiteral("No valid mouse selected"),
-            QStringLiteral("Mouse not selected or connected."));
-        return;
-    }
-
-    performAutoApply();
     QMessageBox::information(m_settingsDialog, QStringLiteral("Success"),
-        QStringLiteral("Profile \"%1\" applied to the selected device.").arg(profileName));
+        QStringLiteral("Profile \"%1\" loaded. Select a mouse if needed, then click Apply Settings to write it.")
+            .arg(profileName));
 }

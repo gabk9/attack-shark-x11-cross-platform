@@ -113,14 +113,14 @@ void settings::on_chbox_alldevices_checkStateChanged(const Qt::CheckState &arg1)
     populateDevices(arg1 != Qt::Unchecked);
 }
 
-void settings::on_btn_applyProfilePreset_clicked()
+void settings::on_btn_loadProfilePreset_clicked()
 {
     const int deviceIndex = ui->cbox_devices->currentIndex();
     const bool hasDevice = deviceIndex >= 0 && deviceIndex < m_devicesConnected.size();
 
     const int presetIndex = ui->cbox_profilesPresets->currentIndex();
     if (presetIndex <= 0) {
-        QMessageBox::information(this, QStringLiteral("Profiles"), QStringLiteral("Select a profile preset to apply."));
+        QMessageBox::information(this, QStringLiteral("Profiles"), QStringLiteral("Select a profile preset to load."));
         return;
     }
 
@@ -177,7 +177,7 @@ void settings::on_btn_applyProfilePreset_clicked()
         qSettings.setValue(QStringLiteral("devicePath"), m_devicesConnected[deviceIndex].path);
     qSettings.sync();
 
-    emit profileApplied(ui->cbox_profilesPresets->currentText());
+    emit profileLoaded(ui->cbox_profilesPresets->currentText());
 }
 
 void settings::on_btn_saveProfile_clicked()

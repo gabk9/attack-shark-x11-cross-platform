@@ -6,7 +6,6 @@
 
 #include <QColor>
 #include <QMainWindow>
-#include <QTimer>
 #include <array>
 #include <limits>
 
@@ -46,14 +45,13 @@ private slots:
     void on_btn_settings_clicked();
     void on_btn_ledColor_clicked();
     void onSettingsDeviceSelected(const QString &devicePath);
-    void reloadSettingsUi(const QString &profileName);
+    void onProfileLoaded(const QString &profileName);
     void onBatteryStatusUpdated(const attackshark::BatteryStatus &status);
     void onConnectionModeChanged(bool isWired, const QString &interfacePath);
     void onHardwareDpiStageChanged(int stageIndex);
     void onDeviceDisconnected();
     void updateInfoLabels();
-    void onUserSettingChanged(bool immediate, attackshark::ConfigurationPart part);
-    void performAutoApply();
+    void onUserSettingChanged();
     void updateTrayVisibility();
     void showFromTray();
     void quitApplication();
@@ -68,7 +66,6 @@ private:
     void applyConfigToUi(const attackshark::MouseConfig &cfg);
     void updateLedColorButton();
     void setupTrayIcon();
-    void schedulePendingApply();
     void installConfigurationInputFilters(QWidget *root);
     void closeConfigurationPopups();
 
@@ -76,12 +73,9 @@ private:
     attackshark::AttackSharkDevice m_device;
     settings *m_settingsDialog = nullptr;
     QSystemTrayIcon *m_trayIcon = nullptr;
-    QTimer *m_autoApplyTimer = nullptr;
-    QTimer *m_dpiLedRestoreTimer = nullptr;
     QColor m_ledColor { 255, 0, 0 };
     bool m_isQuitting = false;
     bool m_applyInProgress = false;
-    attackshark::ConfigurationParts m_pendingAutoApplyParts = 0;
     int m_lastBatteryAlertLevel = std::numeric_limits<int>::max();
     bool m_isLoadingSettings = false;
     bool m_isHardwareUpdating = false;

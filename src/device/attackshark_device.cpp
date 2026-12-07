@@ -1116,56 +1116,33 @@ void AttackSharkDevice::waitForInterReportDelay()
 
 bool AttackSharkDevice::applyConfiguration(const MouseConfig &config, QString *errorMessage)
 {
-    return applyConfiguration(config, kAllConfigurationParts, errorMessage);
-}
-
-bool AttackSharkDevice::applyConfiguration(
-    const MouseConfig &config, ConfigurationParts parts, QString *errorMessage)
-{
     if (!config.isValid()) {
         if (errorMessage)
             *errorMessage = QStringLiteral("Invalid mouse configuration parameters.");
         return false;
     }
 
-    if (includesConfigurationPart(parts, ConfigurationPart::DpiAndSensor)) {
-        uint8_t dpiReport[56];
-        buildDpiAndSensorReport(config, dpiReport);
-        if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
-            return false;
-    }
+    uint8_t dpiReport[56];
+    buildDpiAndSensorReport(config, dpiReport);
+    if (!sendFeatureReportAndWaitForAck(dpiReport, sizeof(dpiReport), errorMessage))
+        return false;
 
-    if (includesConfigurationPart(parts, ConfigurationPart::ColorAndPower)) {
-        uint8_t colorReport[15];
-        buildColorAndPowerReport(config, colorReport);
-        if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
-            return false;
-    }
-
-    if (includesConfigurationPart(parts, ConfigurationPart::PollingRate)) {
-        uint8_t pollingReport[9];
-        buildPollingReport(config.pollingRate, pollingReport);
-        if (!sendFeatureReportAndWaitForAck(pollingReport, sizeof(pollingReport), errorMessage))
-            return false;
-    }
-
-    if (includesConfigurationPart(parts, ConfigurationPart::ButtonMapping)) {
-        uint8_t buttonReport[59];
-        buildDefaultButtonMappingReport(buttonReport);
-        if (!sendFeatureReportAndWaitForAck(buttonReport, sizeof(buttonReport), errorMessage))
-            return false;
-    }
-
-    return true;
-}
-
-bool AttackSharkDevice::sendColorReport(const MouseConfig &config, QString *errorMessage)
-{
     uint8_t colorReport[15];
     buildColorAndPowerReport(config, colorReport);
-    const bool ok = sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage);
-    onDeviceReadyRead();
-    return ok;
+    if (!sendFeatureReportAndWaitForAck(colorReport, sizeof(colorReport), errorMessage))
+        return false;
+
+    uint8_t pollingReport[9];
+    buildPollingReport(config.pollingRate, pollingReport);
+    if (!sendFeatureReportAndWaitForAck(pollingReport, sizeof(pollingReport), errorMessage))
+        return false;
+
+    uint8_t buttonReport[59];
+    buildDefaultButtonMappingReport(buttonReport);
+    if (!sendFeatureReportAndWaitForAck(buttonReport, sizeof(buttonReport), errorMessage))
+        return false;
+
+    return true;
 }
 
 } // namespace attackshark

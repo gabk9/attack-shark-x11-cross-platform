@@ -22,6 +22,7 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 | FreeBSD | Not implemented |
 
 Feature availability and device behavior may vary by operating system. Bluetooth LE configuration is not implemented.
+Changing options or loading a profile only updates the app's saved configuration; nothing is sent to the mouse until you click **Apply Settings**.
 
 ### Configuration connection modes
 
@@ -135,7 +136,7 @@ The original Linux implementation includes:
 - [x] Polling Rate Configuration
 - [x] DPI Configuration
 - [x] LED Color Control
-- [x] Apply User-Selected Settings
+- [x] Manually apply user-selected settings
 - [x] Battery Percentage Monitoring
 - [x] Display Current Applied Settings on Startup
 - [x] Battery Charging Indicator
@@ -147,7 +148,7 @@ The original Linux implementation includes:
 - [x] Custom Settings Window
 - [x] Minimize to System Tray
 - [x] Profiles
-  - [x] Apply
+  - [x] Load
   - [x] Save
   - [x] Create
 - [x] Device Selection

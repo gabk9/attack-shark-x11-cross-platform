@@ -231,7 +231,7 @@
      <number>0</number>
     </property>
     <item row="2" column="1">
-     <widget class="QPushButton" name="btn_applyProfilePreset">
+     <widget class="QPushButton" name="btn_loadProfilePreset">
       <property name="minimumSize">
        <size>
         <width>60</width>
@@ -245,8 +245,11 @@
        </size>
       </property>
       <property name="text">
-       <string>Apply</string>
+       <string>Load</string>
       </property>
+       <property name="toolTip">
+        <string>Load the selected profile into the app. Use Apply Settings to send it to the mouse.</string>
+       </property>
      </widget>
     </item>
     <item row="2" column="2">

@@ -228,11 +228,9 @@ In [`AttackSharkDevice::checkHotplugTransition`](../src/device/attackshark_devic
 
 ---
 
-## 7. Current Auto-Apply Behavior
+## 7. Applying Configuration
 
-The current Qt UI uses a 350 ms debounce for DPI edits and sliders, and waits until a slider is released before applying. This coalesces rapid changes instead of sending each intermediate value. Polling-rate changes, LED-mode changes, and angle-snap/ripple toggles apply immediately.
-
-Automatic updates send only the report part associated with the changed setting. The explicit Apply action sends the complete configuration, including the default button mapping. Feature Report writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. This UI behavior is shared by Linux and Windows; their HID transport implementations differ.
+The current Qt UI does not write settings to the mouse automatically. Editing values or loading a profile updates the app's saved configuration only; the user must click **Apply Settings** to send the full configuration, including the default button mapping. Feature Report writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. This behavior is shared by Linux and Windows; their HID transport implementations differ.
 
 ---
 
@@ -301,10 +299,7 @@ The application-generated Report `0x04` payload is 56 bytes (Windows pads it to 
 ### 8.5 Automatic Lighting Restoration on Hardware DPI Change
 When the user presses the physical button to change the DPI level during use, the mouse firmware sends the notification report `0x03 0x10 0x10 <stage> 0x00` and autonomously activates the LED in the fixed color of the new level to provide visual feedback.
 However, if the user had set a different custom mode (e.g., *Breathing*, *Neon* or *Disabled*), the mouse would remain stuck on that fixed color.
-The current shared UI addresses this behavior as follows:
-1. When the hardware notification arrives, it updates the stage in the UI.
-2. If the active mode is not *Static DPI*, it starts a 1000 ms timer (`m_dpiLedRestoreTimer`).
-3. The user sees the color of the new level for 1 second, after which the application resends Report `0x05` to restore the selected mode.
+The UI updates the selected DPI stage when it receives the hardware notification. It does not automatically resend the LED report; the user can click **Apply Settings** to send the saved lighting configuration.
 
 ---
 
@@ -319,5 +314,5 @@ This table summarizes the original Linux implementation, not feature parity acro
 | **Battery Reading** | Incorrect (false 10% / unknown format) | Correct (10-step `0x10` and percentage `0x55` formats, charge/discharge detection) |
 | **USB Wired Mode** | Not recognized (looked for PID `fa55`) | Recognized with priority (`fa61`) and automatic charging state |
 | **RGB LED Control** | Stuck on continuous breathing / broken off | 7 complete modes (Off, Static, Breathing, Neon, Color Breathing, Static DPI, Breathing DPI), RGB color picker and dedicated stage colors |
-| **Parameter Application** | Required clicking the Apply button | 350 ms debounced DPI/slider edits, immediate selected settings, and 150 ms report pacing |
+| **Parameter Application** | Required clicking the Apply button | Explicit Apply Settings action only, with 150 ms report pacing |
 | **Software Architecture** | Monolithic procedural file | Modular C++17 / Qt6 with strong types, testable and documented |

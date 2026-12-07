@@ -167,11 +167,10 @@ An OS reporting that a Feature Report write succeeded only confirms that the HID
 the write. The application waits for a successful ACK matching the report ID before reporting a
 configuration write as applied. A missing ACK or non-zero status means the setting was not confirmed.
 
-Automatic updates send only the report associated with the changed setting (DPI/sensor `0x04`,
-LED/power `0x05`, or polling rate `0x06`). DPI, slider, polling-rate, and LED-mode edits are
-debounced by 350 ms; sensor toggles apply immediately. The explicit Apply action sends the complete
-configuration, including the default button mapping in report `0x08`. Feature Report transmissions
-are paced by at least 150 ms.
+Configuration changes are sent only when the user explicitly clicks **Apply Settings**. This sends
+the complete configuration, including the default button mapping in report `0x08`; selecting or
+editing options and loading a profile do not write to the mouse. Feature Report transmissions are
+paced by at least 150 ms.
 
 ---
 

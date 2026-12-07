@@ -671,6 +671,9 @@
         <property name="text">
          <string>Apply Settings</string>
         </property>
+         <property name="toolTip">
+          <string>Send all currently saved settings to the selected mouse.</string>
+         </property>
        </widget>
       </item>
      </layout>
