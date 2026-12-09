@@ -69,17 +69,23 @@ The package installs the desktop launcher, application icon, and udev rules.
 
 **Create an Arch package:**
 
-With `makepkg` and the base development tools installed, run:
+With `makepkg` and the base development tools installed, run these commands
+from the repository root:
 
 ```sh
-mkdir -p dist/linux
-cp packaging/linux/arch/PKGBUILD dist/linux/PKGBUILD
-cd packaging/linux/arch
-PKGDEST="$(git rev-parse --show-toplevel)/dist/linux" makepkg --syncdeps --cleanbuild
+repo_root="$(pwd)"
+build_dir="$HOME/attack-shark-x11-arch-build"
+mkdir -p "$repo_root/dist/linux" "$build_dir"
+cp "$repo_root/packaging/linux/arch/PKGBUILD" "$build_dir/PKGBUILD"
+cd "$build_dir"
+PKGDEST="$repo_root/dist/linux" makepkg --syncdeps --cleanbuild --force
 ```
 
-This places a copy of the `PKGBUILD` and the built `attack-shark-x11-git`
-package in `dist/linux/`. The package is built from the latest `main` branch.
+This places the built `attack-shark-x11-git` package in `dist/linux/`.
+`--force` allows rebuilding over an existing package with the same version.
+The package is built from the latest `main` branch. In WSL, the build directory
+is kept on the Linux filesystem to avoid cleanup issues when the repository is
+under `/mnt/c`.
 
 **Create an AppImage:**
 

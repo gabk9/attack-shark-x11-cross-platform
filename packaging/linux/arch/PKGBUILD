@@ -1,5 +1,5 @@
 pkgname=attack-shark-x11-git
-pkgver=1.0.0.r99.ga233acf
+pkgver=1.0.2.r110.g8ea1332
 pkgrel=1
 pkgdesc="Cross-platform configuration utility for the Attack Shark X11 mouse"
 arch=('x86_64')
@@ -11,6 +11,7 @@ provides=('attack-shark-x11')
 conflicts=('attack-shark-x11')
 source=("attack-shark-x11::git+https://github.com/gabk9/attack-shark-x11-cross-platform.git#branch=main")
 sha256sums=('SKIP')
+options=('!debug')
 
 pkgver() {
     cd "$srcdir/attack-shark-x11"
