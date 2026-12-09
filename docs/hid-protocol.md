@@ -175,12 +175,12 @@ paced by at least 150 ms.
 ---
 
 ### 3.2 Physical DPI Button Press Notification
-Sent by the mouse every time the user clicks the hardware DPI button:
+Observed on some firmware variants when the hardware DPI button is pressed:
 ```
 [0x03, 0x10, 0x10, <stage_1_based>, 0x00]
 ```
 * `<stage_1_based>`: Index of the selected stage (from `1` to `5`).
-* Software index conversion formula: `stageIndex = stage_1_based - 1` (from `0` to `4`).
+The current Qt application parses this notification only with the `0x10` vendor prefix. Other firmware variants may differ, so the app does not guarantee that its active-stage display will follow physical button presses.
 
 ---
 

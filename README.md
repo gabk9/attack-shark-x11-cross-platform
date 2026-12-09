@@ -64,7 +64,7 @@ cpack --config build/linux-deb/CPackConfig.cmake -G DEB
 ```
 
 The package is written to `dist/linux/`. Debian/Ubuntu users can install the
-`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.1_amd64.deb`.
+`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.2_amd64.deb`.
 The package installs the desktop launcher, application icon, and udev rules.
 
 **Create an Arch package:**

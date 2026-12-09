@@ -66,6 +66,7 @@ namespace {
 
 constexpr int kInterReportDelayMs = 150;
 constexpr int kCommandAckTimeoutMs = 1000;
+constexpr int kMaxFeatureReportAttempts = 3;
 #if defined(Q_OS_WIN)
 constexpr int kHotplugCheckIntervalMs = 500;
 #else
@@ -1048,56 +1049,71 @@ bool AttackSharkDevice::sendFeatureReportAndWaitForAck(
         return false;
     }
 
-    waitForInterReportDelay();
-    onDeviceReadyRead();
-
     const int reportId = static_cast<int>(data[0]);
-    bool receivedAck = false;
-    bool ackSucceeded = false;
-    QEventLoop waitLoop;
-    QTimer timeout;
-    timeout.setSingleShot(true);
+    for (int attempt = 1; ; ++attempt) {
+        waitForInterReportDelay();
+        onDeviceReadyRead();
 
-    const QMetaObject::Connection ackConnection = connect(
-        this, &AttackSharkDevice::commandAcknowledged, &waitLoop,
-        [&waitLoop, reportId, &receivedAck, &ackSucceeded](int acknowledgedReportId, bool ok) {
-            if (acknowledgedReportId != reportId)
-                return;
-            receivedAck = true;
-            ackSucceeded = ok;
-            waitLoop.quit();
-        });
+        bool receivedAck = false;
+        bool ackSucceeded = false;
+        QEventLoop waitLoop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
 
-    if (!sendFeatureReport(data, length, errorMessage)) {
+        const QMetaObject::Connection ackConnection = connect(
+            this, &AttackSharkDevice::commandAcknowledged, &waitLoop,
+            [&waitLoop, reportId, &receivedAck, &ackSucceeded](int acknowledgedReportId, bool ok) {
+                if (acknowledgedReportId != reportId)
+                    return;
+                receivedAck = true;
+                ackSucceeded = ok;
+                waitLoop.quit();
+            });
+
+        if (!sendFeatureReport(data, length, errorMessage)) {
+            disconnect(ackConnection);
+            return false;
+        }
+
+        connect(&timeout, &QTimer::timeout, &waitLoop, &QEventLoop::quit);
+        timeout.start(kCommandAckTimeoutMs);
+        if (!receivedAck)
+            waitLoop.exec();
         disconnect(ackConnection);
-        return false;
-    }
+        m_lastFeatureReportTime.restart();
 
-    connect(&timeout, &QTimer::timeout, &waitLoop, &QEventLoop::quit);
-    timeout.start(kCommandAckTimeoutMs);
-    waitLoop.exec();
-    disconnect(ackConnection);
-    m_lastFeatureReportTime.restart();
-
-    if (!receivedAck) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "The device did not acknowledge Feature Report 0x%1. The HID write was accepted, "
-                "but the configuration was not confirmed.")
-                .arg(reportId, 2, 16, QLatin1Char('0'));
+        if (!receivedAck) {
+            if (attempt < kMaxFeatureReportAttempts) {
+                if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG")) {
+                    qInfo().noquote()
+                        << QStringLiteral(
+                               "No acknowledgement for Feature Report 0x%1; retrying (attempt %2 of %3).")
+                               .arg(reportId, 2, 16, QLatin1Char('0'))
+                               .arg(attempt + 1)
+                               .arg(kMaxFeatureReportAttempts);
+                }
+                continue;
+            }
+            if (errorMessage) {
+                *errorMessage = QStringLiteral(
+                    "The device did not acknowledge Feature Report 0x%1 after %2 attempts. "
+                    "The HID write was accepted, but the configuration was not confirmed.")
+                    .arg(reportId, 2, 16, QLatin1Char('0'))
+                    .arg(kMaxFeatureReportAttempts);
+            }
+            return false;
         }
-        return false;
-    }
 
-    if (!ackSucceeded) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral("The device rejected Feature Report 0x%1.")
-                .arg(reportId, 2, 16, QLatin1Char('0'));
+        if (!ackSucceeded) {
+            if (errorMessage) {
+                *errorMessage = QStringLiteral("The device rejected Feature Report 0x%1.")
+                    .arg(reportId, 2, 16, QLatin1Char('0'));
+            }
+            return false;
         }
-        return false;
-    }
 
-    return true;
+        return true;
+    }
 }
 
 void AttackSharkDevice::waitForInterReportDelay()

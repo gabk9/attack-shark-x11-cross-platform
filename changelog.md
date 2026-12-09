@@ -2,6 +2,13 @@
 
 Notable changes to Attack Shark X11 Cross-Platform are recorded here.
 
+## 1.0.2 - 2026-12-08
+
+### Changed
+
+- Apply Settings sends the full current configuration on every click, even when no settings have changed in the app.
+- Each feature report gets up to three attempts (the initial attempt plus up to two retries) before the apply operation fails.
+
 ## 1.0.1 - 2026-12-07
 
 ### Changed
@@ -19,7 +26,7 @@ Notable changes to Attack Shark X11 Cross-Platform are recorded here.
 
 - Native Windows HID support for the mouse over wired USB and the 2.4 GHz receiver.
 - Windows portable ZIP and per-user installer packaging, including the application icon and required runtime dependencies.
-- Windows battery and charging status, DPI-stage synchronization, and automatic switching between wired and wireless connections.
+- Windows battery and charging status, and automatic switching between wired and wireless connections.
 - Linux Debian, Arch Linux, and AppImage packaging.
 
 ### Changed

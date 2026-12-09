@@ -15,7 +15,7 @@
 The vendor configuration software analyzed for this report was a Win32 application. The original Linux-focused implementation initially used a preliminary driver (`hook.cpp`) that had several problems:
 1. **Profiles and DPI not applied**: The mouse systematically rejected the commands, leaving the sensitivity unchanged even after pressing "Apply".
 2. **Incorrect battery reading**: The interface reported inconsistent values (e.g., a fixed 10%, or 100% with no noticeable variation) and did not recognize the charging/discharging state.
-3. **No synchronization of the physical DPI button**: When pressing the hardware button on the mouse to cycle through sensitivity profiles, the Linux software was unaware of it and did not update the visual state of the GUI.
+3. **No synchronization of the physical DPI button in the original Linux driver**: Pressing the hardware button did not update the selected stage in that implementation.
 4. **No handling of mixed Wired / Wireless 2.4G mode**: When the mouse is connected via USB cable for charging, it changes its USB Product ID and disables the 2.4G radio, blocking communication with the dongle.
 
 Static and dynamic analysis of the vendor package was used to investigate these issues and document the device protocol. The cross-platform project now has separate platform-specific HID transport code.
@@ -129,7 +129,7 @@ where `0x00` indicates **SUCCESS / COMMAND ACCEPTED**. The sensor sensitivity ch
 In the original Linux implementation, opening the `/dev/hidraw*` descriptor in non-blocking mode and monitoring it with `QSocketNotifier` or `poll()` allowed the application to receive asynchronous packets without actively polling the device.
 
 ### 5.1 Physical DPI Button Press Notification (`0x1010`)
-When the user presses the physical DPI button located behind the wheel or on the bottom of the mouse, the device transmits a packet on the interrupt channel with the following signature:
+On firmware variants observed during reverse engineering, pressing the physical DPI button transmits a packet on the interrupt channel with the following signature:
 ```
 [0x03, 0x10, 0x10, <stage_1_based>, 0x00]
 ```
@@ -156,11 +156,7 @@ In the `AttackShark.exe` binary, the main dispatcher routine at VMA `0x00496710`
 496777: call   PostMessageW            ; Updates the user interface
 ```
 
-#### Current application handling:
-In [`AttackSharkDevice::parseIncomingReport`](../src/device/attackshark_device.cpp), when the bytes `0x03, 0x10, 0x10, stage` arrive:
-1. The 0-based index `stageIndex = stage1Based - 1` is computed.
-2. The Qt signal `activeDpiStageChanged(stageIndex)` is emitted.
-3. In [`atsx11::onHardwareDpiStageChanged`](../src/ui/atsx11.cpp), the radio button for the corresponding stage is checked in the shared UI and a status-bar notification displays the DPI value.
+The current Qt parser recognizes this exact `0x10`-prefix signature, but physical DPI-button presses do not update the UI on the tested mouse. Firmware variants may use different reports; do not assume the app synchronizes the displayed stage.
 
 ---
 
@@ -230,7 +226,7 @@ In [`AttackSharkDevice::checkHotplugTransition`](../src/device/attackshark_devic
 
 ## 7. Applying Configuration
 
-The current Qt UI does not write settings to the mouse automatically. Editing values or loading a profile updates the app's saved configuration only; the user must click **Apply Settings** to send the full configuration, including the default button mapping. Feature Report writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. This behavior is shared by Linux and Windows; their HID transport implementations differ.
+The current Qt UI does not write settings to the mouse automatically. Editing values or loading a profile updates the app's saved configuration only; the user must click **Apply Settings** to send the full configuration, including the default button mapping. Every click sends all four configuration Feature Reports, even when their values have not changed. Writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. If an acknowledgement times out, the same report is retried up to two times before the operation fails. This behavior is shared by Linux and Windows; their HID transport implementations differ.
 
 ---
 
@@ -296,10 +292,10 @@ The application-generated Report `0x04` payload is 56 bytes (Windows pads it to 
 * **Bytes 46..48**: Stage 8 = White (`0xFF, 0xFF, 0xFF`, default).
 * **Byte 49**: Lift-Off Distance (LOD = `0x02` for 2 mm)
 
-### 8.5 Automatic Lighting Restoration on Hardware DPI Change
+### 8.5 Firmware LED Behavior on Hardware DPI Change
 When the user presses the physical button to change the DPI level during use, the mouse firmware sends the notification report `0x03 0x10 0x10 <stage> 0x00` and autonomously activates the LED in the fixed color of the new level to provide visual feedback.
 However, if the user had set a different custom mode (e.g., *Breathing*, *Neon* or *Disabled*), the mouse would remain stuck on that fixed color.
-The UI updates the selected DPI stage when it receives the hardware notification. It does not automatically resend the LED report; the user can click **Apply Settings** to send the saved lighting configuration.
+The notification format is a protocol finding, not a guarantee that the current Qt application will synchronize its displayed stage on every firmware variant. The app does not automatically resend the LED report; the user can click **Apply Settings** to send the saved lighting configuration.
 
 ---
 
@@ -310,7 +306,7 @@ This table summarizes the original Linux implementation, not feature parity acro
 | Feature | Original State (`hook.cpp`) | Post-Reverse Engineering State |
 |---|---|---|
 | **DPI Application** | Failed (`03 10 50 01 04`, hardware error) | Working (`03 10 50 00 04`, positive ACK, PAW3311 configured) |
-| **Physical DPI Button** | Not detected | Real-time synchronization (`0x1010`) with automatic LED restoration |
+| **Physical DPI Button** | Not detected | Notification format documented; UI stage update not observed on the tested mouse |
 | **Battery Reading** | Incorrect (false 10% / unknown format) | Correct (10-step `0x10` and percentage `0x55` formats, charge/discharge detection) |
 | **USB Wired Mode** | Not recognized (looked for PID `fa55`) | Recognized with priority (`fa61`) and automatic charging state |
 | **RGB LED Control** | Stuck on continuous breathing / broken off | 7 complete modes (Off, Static, Breathing, Neon, Color Breathing, Static DPI, Breathing DPI), RGB color picker and dedicated stage colors |
