@@ -17,7 +17,7 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 | Platform | Status |
 |----------|--------|
 | Linux | Original implementation |
-| Windows | Native HID backend and 1.0.0 portable/installer packages tested with wired USB and the 2.4 GHz receiver |
+| Windows | Native HID backend and portable/installer packages tested with wired USB and the 2.4 GHz receiver |
 | macOS | Not implemented |
 | FreeBSD | Not implemented |
 
