@@ -131,6 +131,32 @@ To create the portable ZIP and per-user installer, install Inno Setup 6, make su
 
 The script writes the portable folder, ZIP, and installer under `dist\windows\`. These local build artifacts are not published automatically.
 
+### macOS
+
+Install Xcode Command Line Tools, CMake 3.21.1 or later, and Qt 6 with the
+Widgets module. For example, with MacPorts and Qt 6.10:
+
+```sh
+xcode-select --install
+sudo port install cmake qt610-qtbase
+```
+
+Configure and build from the repository root with Qt's CMake wrapper. It
+selects the installed Qt automatically; the project's CMake configuration
+defaults the deployment target to macOS 13:
+
+```sh
+/opt/local/libexec/qt6/bin/qt-cmake -S . -B build/macos
+cmake --build build/macos --parallel
+./build/macos/attack-shark-x11
+```
+
+If Qt is installed somewhere other than MacPorts, use that installation's
+`qt-cmake` wrapper or pass its prefix with `-DCMAKE_PREFIX_PATH`. This project
+uses CMake; `qmake` is not the project build command. The deployment target is
+macOS 13 (Ventura), but the macOS backend has only been hardware-tested on
+Sequoia, so Ventura compatibility has not been validated.
+
 ## Documentation
 
 Technical documentation and reverse-engineering reports are available in the [`docs/`](docs/README.md) directory.
