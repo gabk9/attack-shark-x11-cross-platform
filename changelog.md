@@ -2,6 +2,16 @@
 
 Notable changes to Attack Shark X11 Cross-Platform are recorded here.
 
+## Unreleased
+
+### Added
+
+- Native macOS IOKit HID backend, hardware-tested on Sequoia with the 2.4 GHz receiver and wired mode. Intermittent report acknowledgements were recovered by the existing retry logic.
+
+### Removed
+
+- FreeBSD support is no longer planned.
+
 ## 1.0.2 - 2026-12-08
 
 ### Changed

@@ -18,15 +18,15 @@ Originally developed as a Linux-focused project, this fork expands the scope to 
 |----------|--------|
 | Linux | Original implementation |
 | Windows | Native HID backend and 1.0.0 portable/installer packages tested with wired USB and the 2.4 GHz receiver |
-| macOS | Not implemented |
-| FreeBSD | Not implemented |
+| macOS | IOKit HID backend tested on Sequoia with the 2.4 GHz receiver and wired mode |
+| FreeBSD | Not planned |
 
 Feature availability and device behavior may vary by operating system. Bluetooth LE configuration is not implemented.
 Changing options or loading a profile only updates the app's saved configuration; nothing is sent to the mouse until you click **Apply Settings**.
 
 ### Configuration connection modes
 
-The configuration protocol described in this repository uses wired USB or the 2.4 GHz USB receiver. Bluetooth LE configuration is not implemented on Linux or Windows; using the mouse over Bluetooth for pointer input does not mean the app can apply settings over BLE.
+The configuration protocol described in this repository uses wired USB or the 2.4 GHz USB receiver. Bluetooth LE configuration is not implemented; using the mouse over Bluetooth for pointer input does not mean the app can apply settings over BLE.
 
 ## Disclaimer
 
@@ -139,7 +139,7 @@ Technical documentation and reverse-engineering reports are available in the [`d
 - [Reverse Engineering Report](docs/REVERSE_ENGINEERING.md): Historical analysis of the vendor software, device reports, and the original Linux implementation.
 - [HID Protocol Reference](docs/hid-protocol.md): Observed Feature and Input Report layouts, checksums, DPI encoding, and battery/charging telemetry.
 
-The reverse-engineering report distinguishes historical Linux-specific details from current shared UI and HID behavior. Windows uses the native HID API; Linux uses hidraw.
+The reverse-engineering report distinguishes historical Linux-specific details from current shared UI and HID behavior. Windows uses the native HID API; Linux uses hidraw; macOS uses IOKit. The macOS backend has been tested on Sequoia with the 2.4 GHz receiver and wired mode; Ventura has not been validated.
 
 ## Feature coverage
 
@@ -175,8 +175,8 @@ Windows has been hardware-tested over wired USB and 2.4 GHz, and the portable ZI
 - [x] Original Linux implementation
 - [x] Native Windows HID backend tested over wired and 2.4 GHz connections
 - [x] Windows portable ZIP and installer packaging
+- [x] Native macOS IOKit HID backend tested on Sequoia with the 2.4 GHz receiver and wired mode
 - [ ] Bluetooth LE configuration
-- [ ] macOS and FreeBSD backends
 - [ ] Feature parity across supported platforms
 
 ## Acknowledgements
