@@ -146,9 +146,9 @@ selects the installed Qt automatically; the project's CMake configuration
 defaults the deployment target to macOS 13:
 
 ```sh
-/opt/local/libexec/qt6/bin/qt-cmake -S . -B build/macos
-cmake --build build/macos --parallel
-./build/macos/attack-shark-x11
+/opt/local/libexec/qt6/bin/qt-cmake -S . -B build
+cmake --build build --parallel
+./build/attack-shark-x11
 ```
 
 If Qt is installed somewhere other than MacPorts, use that installation's
