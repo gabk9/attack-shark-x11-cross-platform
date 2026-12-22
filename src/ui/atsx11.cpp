@@ -708,6 +708,7 @@ void atsx11::onProfileLoaded(const QString &profileName)
 {
     loadSettings();
     QMessageBox::information(m_settingsDialog, QStringLiteral("Success"),
-        QStringLiteral("Profile \"%1\" loaded. Select a mouse if needed, then click Apply Settings to write it.")
+        QStringLiteral("Profile \"%1\" loaded into the app. It has not been sent to the mouse yet. "
+                       "Select a mouse if needed, then click Apply Settings to apply it.")
             .arg(profileName));
 }
