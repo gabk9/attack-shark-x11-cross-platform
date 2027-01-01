@@ -1,4 +1,13 @@
-cmake_minimum_required(VERSION 3.16)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    cmake_minimum_required(VERSION 3.21.1)
+else()
+    cmake_minimum_required(VERSION 3.16)
+endif()
+
+if((CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
+endif()
 
 project(attack-shark-x11-cross-platform
     VERSION 1.0.2
@@ -147,6 +156,15 @@ if(WIN32)
     target_link_libraries(attackshark-x11 PRIVATE setupapi hid cfgmgr32)
 endif()
 
+if(APPLE)
+    find_library(IOKIT_FRAMEWORK IOKit REQUIRED)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(attackshark-x11 PRIVATE
+        ${IOKIT_FRAMEWORK}
+        ${COREFOUNDATION_FRAMEWORK}
+    )
+endif()
+
 # ---------------------------------------------------------------------------
 # Installation
 # ---------------------------------------------------------------------------
@@ -225,7 +243,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "libc6, libqt${QT_VERSION_MAJOR}widgets${QT_VERSION_MAJOR}, libqt${QT_VERSION_MAJOR}dbus${QT_VERSION_MAJOR}"
     )
 
-    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+    set(CPACK_DEBIAN_FILE_NAME "attack-shark-x11-linux.deb")
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     set(CPACK_GENERATOR "DEB")
     set(CPACK_PACKAGE_DIRECTORY "${PROJECT_SOURCE_DIR}/dist/linux")

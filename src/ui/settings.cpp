@@ -10,9 +10,11 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QSettings>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QStyle>
+#include <QXmlStreamWriter>
 
 namespace {
 constexpr auto kSettingsOrg = "AttackShark";
@@ -26,8 +28,13 @@ constexpr bool kDefaultMinimizeToTray = true;
 
 QString autostartFilePath()
 {
+#if defined(Q_OS_MACOS)
+    return QDir::homePath()
+        + QStringLiteral("/Library/LaunchAgents/com.gabk9.attack-shark-x11.plist");
+#else
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
         + QStringLiteral("/autostart/attackshark-x11.desktop");
+#endif
 }
 
 bool setAutostart(bool enabled)
@@ -36,6 +43,39 @@ bool setAutostart(bool enabled)
     if (!enabled)
         return !QFile::exists(path) || QFile::remove(path);
 
+#if defined(Q_OS_MACOS)
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return false;
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+
+    QXmlStreamWriter xml(&file);
+    xml.setAutoFormatting(true);
+    xml.writeStartDocument();
+    xml.writeDTD(QStringLiteral(
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"));
+    xml.writeStartElement(QStringLiteral("plist"));
+    xml.writeAttribute(QStringLiteral("version"), QStringLiteral("1.0"));
+    xml.writeStartElement(QStringLiteral("dict"));
+    xml.writeTextElement(QStringLiteral("key"), QStringLiteral("Label"));
+    xml.writeTextElement(QStringLiteral("string"),
+        QStringLiteral("com.gabk9.attack-shark-x11"));
+    xml.writeTextElement(QStringLiteral("key"), QStringLiteral("ProgramArguments"));
+    xml.writeStartElement(QStringLiteral("array"));
+    xml.writeTextElement(QStringLiteral("string"), QCoreApplication::applicationFilePath());
+    xml.writeTextElement(QStringLiteral("string"), QStringLiteral("--minimized"));
+    xml.writeEndElement();
+    xml.writeTextElement(QStringLiteral("key"), QStringLiteral("RunAtLoad"));
+    xml.writeEmptyElement(QStringLiteral("true"));
+    xml.writeEndElement();
+    xml.writeEndElement();
+    xml.writeEndDocument();
+
+    return !xml.hasError() && file.commit();
+#else
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
@@ -50,6 +90,7 @@ bool setAutostart(bool enabled)
         << "Terminal=false\n"
         << "X-GNOME-Autostart-enabled=true\n";
     return true;
+#endif
 }
 } // namespace
 
@@ -58,6 +99,10 @@ settings::settings(QWidget *parent)
     , ui(new Ui::settings)
 {
     ui->setupUi(this);
+#if defined(Q_OS_MACOS)
+    ui->label_2->setText(QStringLiteral("Minimize to Menu Bar"));
+    ui->label_3->setText(QStringLiteral("Launch at Login"));
+#endif
     ui->btn_refresh->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
 
     QSettings qSettings(kSettingsOrg, kSettingsApp);

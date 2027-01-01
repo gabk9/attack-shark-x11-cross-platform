@@ -24,6 +24,14 @@
     #include <hidsdi.h>
     #include <hidpi.h>
     #include <setupapi.h>
+#elif defined(Q_OS_MACOS)
+    #include <CoreFoundation/CoreFoundation.h>
+    #include <IOKit/IOKitLib.h>
+    #include <IOKit/hid/IOHIDDevice.h>
+    #include <IOKit/hid/IOHIDDeviceKeys.h>
+    #include <IOKit/hid/IOHIDKeys.h>
+    #include <IOKit/hid/IOHIDManager.h>
+    #include <IOKit/usb/IOUSBHostFamilyDefinitions.h>
 #else
     #include <fcntl.h>
     #include <linux/hidraw.h>
@@ -60,6 +68,52 @@ struct AttackSharkDevice::WindowsReadState {
             CloseHandle(readEvent);
     }
 };
+#elif defined(Q_OS_MACOS)
+struct AttackSharkDevice::MacOSReadState {
+    IOHIDDeviceRef device = nullptr;
+    CFRunLoopRef runLoop = nullptr;
+    std::vector<uint8_t> inputReportBuffer;
+    AttackSharkDevice *owner = nullptr;
+    uint32_t featureReportLength = 0;
+    bool isOpen = false;
+    bool isScheduled = false;
+
+    ~MacOSReadState()
+    {
+        if (device) {
+            if (isScheduled)
+                IOHIDDeviceUnscheduleFromRunLoop(device, runLoop, kCFRunLoopDefaultMode);
+            if (isOpen)
+                IOHIDDeviceClose(device, kIOHIDOptionsTypeNone);
+            CFRelease(device);
+        }
+        if (runLoop)
+            CFRelease(runLoop);
+    }
+
+    static void inputReportCallback(void *context, IOReturn result, void *,
+                                    IOHIDReportType, uint32_t reportId,
+                                    uint8_t *report, CFIndex reportLength)
+    {
+        auto *state = static_cast<MacOSReadState *>(context);
+        if (result != kIOReturnSuccess || !state || !state->owner
+            || !report || reportLength <= 0)
+            return;
+
+        if (reportId > 0 && reportId <= UINT8_MAX
+            && report[0] != static_cast<uint8_t>(reportId)) {
+            std::vector<uint8_t> reportWithId;
+            reportWithId.reserve(static_cast<size_t>(reportLength) + 1);
+            reportWithId.push_back(static_cast<uint8_t>(reportId));
+            reportWithId.insert(reportWithId.end(), report, report + reportLength);
+            state->owner->parseIncomingReport(
+                reportWithId.data(), static_cast<int>(reportWithId.size()));
+            return;
+        }
+
+        state->owner->parseIncomingReport(report, static_cast<int>(reportLength));
+    }
+};
 #endif
 
 namespace {
@@ -67,8 +121,11 @@ namespace {
 constexpr int kInterReportDelayMs = 150;
 constexpr int kCommandAckTimeoutMs = 1000;
 constexpr int kMaxFeatureReportAttempts = 3;
+constexpr int kMacConfigFeatureReportMinLength = 59;
 #if defined(Q_OS_WIN)
 constexpr int kHotplugCheckIntervalMs = 500;
+#elif defined(Q_OS_MACOS)
+constexpr int kHotplugCheckIntervalMs = 2000;
 #else
 constexpr int kHotplugCheckIntervalMs = 2000;
 #endif
@@ -84,6 +141,174 @@ struct HidDeviceEntry {
     int inputReportLength = 0;
     int featureReportLength = 0;
 };
+
+#if defined(Q_OS_MACOS)
+uint64_t macNumberProperty(IOHIDDeviceRef device, CFStringRef key)
+{
+    CFTypeRef value = IOHIDDeviceGetProperty(device, key);
+    if (!value || CFGetTypeID(value) != CFNumberGetTypeID())
+        return 0;
+
+    int64_t number = 0;
+    if (!CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberSInt64Type, &number)
+        || number < 0)
+        return 0;
+    return static_cast<uint64_t>(number);
+}
+
+QString macString(CFStringRef string)
+{
+    const CFIndex bufferSize = CFStringGetMaximumSizeForEncoding(
+        CFStringGetLength(string), kCFStringEncodingUTF8) + 1;
+    std::vector<char> buffer(static_cast<size_t>(bufferSize));
+    if (!CFStringGetCString(string, buffer.data(), bufferSize, kCFStringEncodingUTF8))
+        return {};
+    return QString::fromUtf8(buffer.data());
+}
+
+QString macStringProperty(IOHIDDeviceRef device, CFStringRef key)
+{
+    CFTypeRef value = IOHIDDeviceGetProperty(device, key);
+    if (!value || CFGetTypeID(value) != CFStringGetTypeID())
+        return {};
+    return macString(static_cast<CFStringRef>(value));
+}
+
+int macInterfaceNumber(io_service_t service)
+{
+    CFTypeRef value = IORegistryEntrySearchCFProperty(
+        service, kIOServicePlane, CFSTR(kUSBHostMatchingPropertyInterfaceNumber),
+        kCFAllocatorDefault, kIORegistryIterateParents);
+    if (!value)
+        return -1;
+
+    int interfaceNumber = -1;
+    if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+        int32_t number = -1;
+        if (CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberSInt32Type, &number))
+            interfaceNumber = number;
+    } else if (CFGetTypeID(value) == CFStringGetTypeID()) {
+        bool ok = false;
+        const int number = macString(static_cast<CFStringRef>(value)).toInt(&ok, 0);
+        if (ok)
+            interfaceNumber = number;
+    }
+    CFRelease(value);
+    return interfaceNumber;
+}
+
+HidDeviceEntry macHidEntry(io_service_t service, IOHIDDeviceRef device)
+{
+    HidDeviceEntry entry;
+    entry.vid = static_cast<uint16_t>(macNumberProperty(device, CFSTR(kIOHIDVendorIDKey)));
+    entry.pid = static_cast<uint16_t>(macNumberProperty(device, CFSTR(kIOHIDProductIDKey)));
+    entry.interfaceNumber = macInterfaceNumber(service);
+    entry.productName = macStringProperty(device, CFSTR(kIOHIDProductKey));
+    if (entry.productName.isEmpty())
+        entry.productName = QStringLiteral("USB HID Device");
+
+    uint64_t registryId = 0;
+    IORegistryEntryGetRegistryEntryID(service, &registryId);
+    entry.inputReportLength = static_cast<int>(
+        macNumberProperty(device, CFSTR(kIOHIDMaxInputReportSizeKey)));
+    entry.featureReportLength = static_cast<int>(
+        macNumberProperty(device, CFSTR(kIOHIDMaxFeatureReportSizeKey)));
+
+    if (entry.interfaceNumber < 0 && isAttackSharkDevice(entry.vid, entry.pid)
+        && entry.inputReportLength >= 5
+        && entry.featureReportLength >= kMacConfigFeatureReportMinLength) {
+        entry.interfaceNumber = kConfigInterface;
+    }
+
+    entry.path = QStringLiteral("macos-hid://%1/%2/%3/%4")
+        .arg(static_cast<uint>(entry.vid), 4, 16, QLatin1Char('0'))
+        .arg(static_cast<uint>(entry.pid), 4, 16, QLatin1Char('0'))
+        .arg(static_cast<qulonglong>(registryId), 0, 16)
+        .arg(entry.interfaceNumber);
+    entry.inputPath = entry.path;
+    entry.usbDirPath = QString::number(static_cast<qulonglong>(registryId), 16);
+    return entry;
+}
+
+template <typename Callback>
+void forEachMacHidDevice(Callback callback)
+{
+    IOHIDManagerRef manager = IOHIDManagerCreate(
+        kCFAllocatorDefault, kIOHIDOptionsTypeNone);
+    if (!manager) {
+        qWarning() << "Could not create the macOS HID manager.";
+        return;
+    }
+
+    IOHIDManagerSetDeviceMatching(manager, nullptr);
+    const IOReturn openResult = IOHIDManagerOpen(manager, kIOHIDOptionsTypeNone);
+    if (openResult != kIOReturnSuccess) {
+        qWarning() << "Could not open macOS HID manager (IOKit error"
+                   << static_cast<uint32_t>(openResult) << ").";
+    }
+
+    CFSetRef devices = IOHIDManagerCopyDevices(manager);
+    if (!devices) {
+        qWarning() << "macOS HID manager returned no device set.";
+        if (openResult == kIOReturnSuccess)
+            IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
+        CFRelease(manager);
+        return;
+    }
+
+    const CFIndex deviceCount = CFSetGetCount(devices);
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG"))
+        qInfo() << "macOS HID scan:" << deviceCount << "devices";
+
+    std::vector<const void *> deviceValues(static_cast<size_t>(deviceCount));
+    if (deviceCount > 0) {
+        CFSetGetValues(devices, deviceValues.data());
+    }
+
+    for (const void *value : deviceValues) {
+        auto device = static_cast<IOHIDDeviceRef>(const_cast<void *>(value));
+        const io_service_t service = IOHIDDeviceGetService(device);
+        if (service == IO_OBJECT_NULL)
+            continue;
+
+        const HidDeviceEntry entry = macHidEntry(service, device);
+        if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG")
+            && entry.vid == kVendorId) {
+            qInfo().noquote() << "macOS Attack Shark HID collection:"
+                              << QStringLiteral("VID=%1 PID=%2 interface=%3 input=%4 feature=%5")
+                                     .arg(entry.vid, 4, 16, QLatin1Char('0'))
+                                     .arg(entry.pid, 4, 16, QLatin1Char('0'))
+                                     .arg(entry.interfaceNumber)
+                                     .arg(entry.inputReportLength)
+                                     .arg(entry.featureReportLength);
+        }
+
+        if (callback(service, device, entry)) {
+            break;
+        }
+    }
+
+    CFRelease(devices);
+    if (openResult == kIOReturnSuccess)
+        IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
+    CFRelease(manager);
+}
+
+IOHIDDeviceRef openMacHidDevice(const QString &path, HidDeviceEntry *entryOut = nullptr)
+{
+    IOHIDDeviceRef matchedDevice = nullptr;
+    forEachMacHidDevice([&](io_service_t, IOHIDDeviceRef device, const HidDeviceEntry &entry) {
+        if (entry.path != path || entry.interfaceNumber != kConfigInterface)
+            return false;
+        if (entryOut)
+            *entryOut = entry;
+        CFRetain(device);
+        matchedDevice = device;
+        return true;
+    });
+    return matchedDevice;
+}
+#endif
 
 const uint8_t kPollingRatePayloads[4][2] = {
     {0x08, 0xF7}, // 125 Hz
@@ -226,6 +451,17 @@ QList<HidDeviceEntry> scanHidDevices()
 
     return entries;
 }
+#elif defined(Q_OS_MACOS)
+QList<HidDeviceEntry> scanHidDevices()
+{
+    QList<HidDeviceEntry> entries;
+    forEachMacHidDevice([&entries](io_service_t, IOHIDDeviceRef,
+                                   const HidDeviceEntry &entry) {
+        entries.append(entry);
+        return false;
+    });
+    return entries;
+}
 #else
 QString readSysfsLine(const QString &path)
 {
@@ -284,19 +520,17 @@ QList<HidDeviceEntry> scanHidDevices()
 }
 #endif
 
+#if defined(Q_OS_WIN)
 QString inputPathForConfigPath(const QString &configPath)
 {
     for (const HidDeviceEntry &entry : scanHidDevices()) {
-#if defined(Q_OS_WIN)
         const bool matches = entry.path.compare(configPath, Qt::CaseInsensitive) == 0;
-#else
-        const bool matches = entry.path == configPath;
-#endif
         if (matches)
             return entry.inputPath;
     }
     return {};
 }
+#endif
 
 } // namespace
 
@@ -398,6 +632,23 @@ QString AttackSharkDevice::resolveConfigDevicePath(const QString &devicePath, bo
         if (e.interfaceNumber == kConfigInterface) {
             if (isWiredOut)
                 *isWiredOut = e.vid == kVendorId && isWiredPid(e.pid);
+            return e.path;
+        }
+        break;
+    }
+#elif defined(Q_OS_MACOS)
+    for (const HidDeviceEntry &e : entries) {
+        if (e.path != devicePath)
+            continue;
+        if (isAttackSharkDevice(e.vid, e.pid) && !activeWiredPath.isEmpty()) {
+            if (isWiredOut)
+                *isWiredOut = true;
+            return activeWiredPath;
+        }
+        if (isAttackSharkDevice(e.vid, e.pid)
+            && e.interfaceNumber == kConfigInterface) {
+            if (isWiredOut)
+                *isWiredOut = isWiredPid(e.pid);
             return e.path;
         }
         break;
@@ -514,6 +765,37 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
     connect(state->notifier, &QWinEventNotifier::activated, this,
             [this](HANDLE) { onWindowsReadReady(); });
     m_windows = std::move(state);
+#elif defined(Q_OS_MACOS)
+    auto state = std::make_unique<MacOSReadState>();
+    HidDeviceEntry entry;
+    state->device = openMacHidDevice(interfacePath, &entry);
+    if (!state->device || entry.featureReportLength <= 0
+        || entry.inputReportLength <= 0)
+        return false;
+
+    const IOReturn openResult = IOHIDDeviceOpen(
+        state->device, kIOHIDOptionsTypeNone);
+    if (openResult != kIOReturnSuccess) {
+        qWarning() << "Could not open macOS HID interface (IOKit error"
+                   << static_cast<uint32_t>(openResult) << ").";
+        return false;
+    }
+
+    state->isOpen = true;
+    state->owner = this;
+    state->featureReportLength = static_cast<uint32_t>(entry.featureReportLength);
+    state->inputReportBuffer.resize(
+        static_cast<size_t>(std::max(entry.inputReportLength, 64)));
+    state->runLoop = CFRunLoopGetCurrent();
+    CFRetain(state->runLoop);
+    IOHIDDeviceRegisterInputReportCallback(
+        state->device, state->inputReportBuffer.data(),
+        static_cast<CFIndex>(state->inputReportBuffer.size()),
+        &MacOSReadState::inputReportCallback, state.get());
+    IOHIDDeviceScheduleWithRunLoop(
+        state->device, state->runLoop, kCFRunLoopDefaultMode);
+    state->isScheduled = true;
+    m_macos = std::move(state);
 #else
     int fd = ::open(interfacePath.toUtf8().constData(), O_RDWR | O_NONBLOCK);
     if (fd < 0) {
@@ -533,6 +815,9 @@ bool AttackSharkDevice::openDevice(const QString &devicePath)
         closeDevice();
         return false;
     }
+#elif defined(Q_OS_MACOS)
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG"))
+        qInfo().noquote() << "HID input interface" << interfacePath;
 #else
     m_fd = fd;
     m_readNotifier = new QSocketNotifier(m_fd, QSocketNotifier::Read, this);
@@ -560,6 +845,8 @@ void AttackSharkDevice::closeDevice()
 {
 #if defined(Q_OS_WIN)
     m_windows.reset();
+#elif defined(Q_OS_MACOS)
+    m_macos.reset();
 #else
     if (m_readNotifier) {
         m_readNotifier->setEnabled(false);
@@ -606,6 +893,8 @@ void AttackSharkDevice::onDeviceReadyRead()
 #if defined(Q_OS_WIN)
     if (m_windows && WaitForSingleObject(m_windows->readEvent, 0) == WAIT_OBJECT_0)
         onWindowsReadReady();
+#elif defined(Q_OS_MACOS)
+    return;
 #else
     if (m_fd < 0)
         return;
@@ -738,7 +1027,7 @@ BatteryStatus AttackSharkDevice::pollBatteryOnce(int timeoutMs)
     if (m_lastBattery.percentage >= 0)
         return m_lastBattery;
 
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     QEventLoop waitLoop;
     const QMetaObject::Connection connection = connect(
         this, &AttackSharkDevice::batteryStatusChanged, &waitLoop,
@@ -841,6 +1130,89 @@ bool AttackSharkDevice::sendFeatureReport(const uint8_t *data, size_t length, QS
         if (errorMessage) {
             *errorMessage = QStringLiteral("HidD_SetFeature failed (Windows error %1).")
                 .arg(lastError);
+        }
+        return false;
+    }
+    return true;
+#elif defined(Q_OS_MACOS)
+    IOHIDDeviceRef targetDevice = nullptr;
+    uint32_t reportLength = 0;
+    bool tempOpened = false;
+
+    if (m_macos && m_connected && m_macos->device) {
+        targetDevice = m_macos->device;
+        reportLength = m_macos->featureReportLength;
+    } else {
+        const QString interfacePath = m_interfacePath.isEmpty()
+            ? resolveConfigDevicePath(m_devicePath)
+            : m_interfacePath;
+        if (interfacePath.isEmpty()) {
+            if (errorMessage)
+                *errorMessage = QStringLiteral("Attack Shark X11 configuration interface not found.");
+            return false;
+        }
+
+        HidDeviceEntry entry;
+        targetDevice = openMacHidDevice(interfacePath, &entry);
+        if (!targetDevice) {
+            if (errorMessage)
+                *errorMessage = QStringLiteral("Cannot open the macOS HID interface.");
+            return false;
+        }
+        reportLength = static_cast<uint32_t>(entry.featureReportLength);
+
+        const IOReturn openResult = IOHIDDeviceOpen(
+            targetDevice, kIOHIDOptionsTypeNone);
+        if (openResult != kIOReturnSuccess) {
+            CFRelease(targetDevice);
+            if (errorMessage) {
+                *errorMessage = QStringLiteral("Cannot open HID interface (macOS IOKit error 0x%1).")
+                    .arg(static_cast<uint32_t>(openResult), 8, 16, QLatin1Char('0'));
+            }
+            return false;
+        }
+        tempOpened = true;
+    }
+
+    if (reportLength == 0 || length > reportLength) {
+        if (tempOpened) {
+            IOHIDDeviceClose(targetDevice, kIOHIDOptionsTypeNone);
+            CFRelease(targetDevice);
+        }
+        if (errorMessage) {
+            if (reportLength == 0) {
+                *errorMessage = QStringLiteral("The HID collection does not expose Feature Reports.");
+            } else {
+                *errorMessage = QStringLiteral("Feature Report 0x%1 is %2 bytes, but the HID collection supports at most %3 bytes.")
+                    .arg(static_cast<unsigned int>(data[0]))
+                    .arg(static_cast<qulonglong>(length))
+                    .arg(reportLength);
+            }
+        }
+        return false;
+    }
+
+    std::vector<uint8_t> buffer(reportLength, 0);
+    std::memcpy(buffer.data(), data, length);
+    const IOReturn result = IOHIDDeviceSetReport(
+        targetDevice, kIOHIDReportTypeFeature, data[0],
+        buffer.data(), static_cast<CFIndex>(reportLength));
+
+    if (qEnvironmentVariableIsSet("ATTACKSHARK_DEBUG")) {
+        qInfo().noquote() << "TX report"
+                          << QByteArray(reinterpret_cast<const char *>(data), static_cast<int>(length)).toHex(' ')
+                          << "ok=" << (result == kIOReturnSuccess);
+    }
+
+    if (tempOpened) {
+        IOHIDDeviceClose(targetDevice, kIOHIDOptionsTypeNone);
+        CFRelease(targetDevice);
+    }
+
+    if (result != kIOReturnSuccess) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("IOHIDDeviceSetReport failed (macOS IOKit error 0x%1).")
+                .arg(static_cast<uint32_t>(result), 8, 16, QLatin1Char('0'));
         }
         return false;
     }

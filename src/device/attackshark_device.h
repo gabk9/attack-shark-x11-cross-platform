@@ -13,7 +13,7 @@
 
 #if defined(Q_OS_WIN)
 #include <QWinEventNotifier>
-#else
+#elif !defined(Q_OS_MACOS)
 #include <QSocketNotifier>
 #endif
 
@@ -71,6 +71,9 @@ private:
     bool startWindowsRead();
     void onWindowsReadReady();
     std::unique_ptr<WindowsReadState> m_windows;
+#elif defined(Q_OS_MACOS)
+    struct MacOSReadState;
+    std::unique_ptr<MacOSReadState> m_macos;
 #else
     QSocketNotifier *m_readNotifier = nullptr;
     int m_fd = -1;

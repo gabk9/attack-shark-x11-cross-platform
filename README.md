@@ -20,15 +20,15 @@ The project preserves the original Linux implementation while introducing native
 |----------|--------|
 | Linux | Original implementation |
 | Windows | Native HID backend and portable/installer packages tested with wired USB and the 2.4 GHz receiver |
-| macOS | Not implemented |
-| FreeBSD | Not implemented |
+| macOS | IOKit HID backend tested on Sequoia with the 2.4 GHz receiver and wired mode |
+| FreeBSD | Not planned |
 
 Feature availability and device behavior may vary by operating system. Bluetooth LE configuration is not implemented.
 Changing options or loading a profile only updates the app's saved configuration; nothing is sent to the mouse until you click **Apply Settings**.
 
 ### Configuration connection modes
 
-The configuration protocol described in this repository uses wired USB or the 2.4 GHz USB receiver. Bluetooth LE configuration is not implemented on Linux or Windows; using the mouse over Bluetooth for pointer input does not mean the app can apply settings over BLE.
+The configuration protocol described in this repository uses wired USB or the 2.4 GHz USB receiver. Bluetooth LE configuration is not implemented; using the mouse over Bluetooth for pointer input does not mean the app can apply settings over BLE.
 
 ## Disclaimer
 
@@ -66,7 +66,7 @@ cpack --config build/linux-deb/CPackConfig.cmake -G DEB
 ```
 
 The package is written to `dist/linux/`. Debian/Ubuntu users can install the
-`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_1.0.2_amd64.deb`.
+`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-linux.deb`.
 The package installs the desktop launcher, application icon, and udev rules.
 
 **Create an Arch package:**
@@ -131,7 +131,49 @@ To create the portable ZIP and per-user installer, install Inno Setup 6, make su
 .\packaging\windows\build-release.ps1
 ```
 
-The script writes the portable folder, ZIP, and installer under `dist\windows\`. These local build artifacts are not published automatically.
+The script writes the portable folder, `attack-shark-x11-windows-portable.zip`,
+and `attack-shark-x11-windows-installer.exe` under `dist\windows\`. These local
+build artifacts are not published automatically.
+
+### macOS
+
+Install Xcode Command Line Tools, CMake 3.21.1 or later, and Qt 6 with the
+Widgets module. For example, with MacPorts and Qt 6.10:
+
+```sh
+xcode-select --install
+sudo port install cmake qt610-qtbase
+```
+
+Configure and build from the repository root with Qt's CMake wrapper. It
+selects the installed Qt automatically; the project's CMake configuration
+defaults the deployment target to macOS 13:
+
+```sh
+/opt/local/libexec/qt6/bin/qt-cmake -S . -B build
+cmake --build build --parallel
+./build/attack-shark-x11
+```
+
+If Qt is installed somewhere other than MacPorts, use that installation's
+`qt-cmake` wrapper or pass its prefix with `-DCMAKE_PREFIX_PATH`. This project
+uses CMake; `qmake` is not the project build command. The deployment target is
+macOS 13 (Ventura), but the macOS backend has only been hardware-tested on
+Sequoia, so Ventura compatibility has not been validated.
+
+**Create a macOS DMG:**
+
+With MacPorts Qt 6.10 installed, run:
+
+```sh
+./packaging/macos/build-release.sh
+```
+
+The script builds the extensionless executable in `build/`, then creates
+`dist/macos/attack-shark-x11-macos.app` with
+`packaging/macos/icons/attack-shark-x11.icns`, runs `macdeployqt`, and writes
+`dist/macos/attack-shark-x11-macos.dmg`. Set `QT_ROOT` to another Qt prefix
+when Qt is not installed through MacPorts.
 
 ## Documentation
 
@@ -141,7 +183,7 @@ Technical documentation and reverse-engineering reports are available in the [`d
 - [Reverse Engineering Report](docs/REVERSE_ENGINEERING.md): Historical analysis of the vendor software, device reports, and the original Linux implementation.
 - [HID Protocol Reference](docs/hid-protocol.md): Observed Feature and Input Report layouts, checksums, DPI encoding, and battery/charging telemetry.
 
-The reverse-engineering report distinguishes historical Linux-specific details from current shared UI and HID behavior. Windows uses the native HID API; Linux uses hidraw.
+The reverse-engineering report distinguishes historical Linux-specific details from current shared UI and HID behavior. Windows uses the native HID API; Linux uses hidraw; macOS uses IOKit. The macOS backend has been tested on Sequoia with the 2.4 GHz receiver and wired mode; Ventura has not been validated.
 
 ## Feature coverage
 
@@ -177,8 +219,8 @@ Windows has been hardware-tested over wired USB and 2.4 GHz, and the portable ZI
 - [x] Original Linux implementation
 - [x] Native Windows HID backend tested over wired and 2.4 GHz connections
 - [x] Windows portable ZIP and installer packaging
+- [x] Native macOS IOKit HID backend tested on Sequoia with the 2.4 GHz receiver and wired mode
 - [ ] Bluetooth LE configuration
-- [ ] macOS and FreeBSD backends
 - [ ] Feature parity across supported platforms
 
 ## Acknowledgements

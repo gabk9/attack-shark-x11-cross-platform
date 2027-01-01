@@ -6,7 +6,7 @@
 **Project Origin**: `attack-shark-x11-linux`
 
 > [!NOTE]
-> This report preserves findings from the project's original Linux-focused investigation and distinguishes them from current behavior. Historical references to hidraw and Linux system paths describe the Linux backend. Current Qt UI behavior is shared; Windows uses the native HID API, while Linux uses hidraw. Packet formats are based on observed hardware and may vary with firmware revisions.
+> This report preserves findings from the project's original Linux-focused investigation and distinguishes them from current behavior. Historical references to hidraw and Linux system paths describe the Linux backend. Current Qt UI behavior is shared; Windows uses the native HID API, Linux uses hidraw, and macOS uses IOKit. If macOS does not expose the USB interface number, the macOS backend identifies the configuration collection from its Feature Report capacity and input-report size. The macOS backend has been hardware-tested on Sequoia with the 2.4 GHz receiver and wired mode; Ventura has not been validated. Packet formats are based on observed hardware and may vary with firmware revisions.
 
 ---
 
@@ -84,7 +84,7 @@ The vendor disassembly and hardware tests exposed structural errors in the initi
 
 ### 4.2 Current Project-Generated DPI Packet (`Report 0x04`, 56-byte payload)
 
-The current application constructs a 56-byte payload. Linux sends those 56 bytes; Windows zero-pads the payload to the Feature Report length advertised by the HID collection before calling `HidD_SetFeature`.
+The current application constructs a 56-byte payload. Linux sends those 56 bytes; Windows and macOS zero-pad the payload to the Feature Report length advertised by the HID collection. The padded macOS write was acknowledged during Sequoia testing with the 2.4 GHz receiver.
 
 | Byte Offset | Value / Function | Description |
 |---|---|---|
@@ -105,7 +105,7 @@ The current application constructs a 56-byte payload. Linux sends those 56 bytes
 | `50..51` | Big-Endian Checksum | 16-bit sum of bytes `3..49` inclusive |
 | `52..55` | `0x00` ... | Zero padding in the generated payload |
 
-This layout is implemented by [`buildDpiAndSensorReport`](../src/device/attackshark_device.cpp). The OS-level Windows report may be longer because it is padded to the collection's advertised report length.
+This layout is implemented by [`buildDpiAndSensorReport`](../src/device/attackshark_device.cpp). Windows and macOS reports may be longer because they are padded to the collection's advertised report length; padded macOS writes were acknowledged during Sequoia receiver testing.
 
 The initial Linux driver was corrected after hardware rejected its first DPI packet:
 1. **Wrong position of the DPI bytes**: The old code placed the active stage at byte `8` and the DPI values at bytes `9..13`. The firmware requires the configurable DPI values starting at **offset `8`** and the active stage at **offset `24`**.
@@ -226,7 +226,7 @@ In [`AttackSharkDevice::checkHotplugTransition`](../src/device/attackshark_devic
 
 ## 7. Applying Configuration
 
-The current Qt UI does not write settings to the mouse automatically. Editing values or loading a profile updates the app's saved configuration only; the user must click **Apply Settings** to send the full configuration, including the default button mapping. Every click sends all four configuration Feature Reports, even when their values have not changed. Writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. If an acknowledgement times out, the same report is retried up to two times before the operation fails. This behavior is shared by Linux and Windows; their HID transport implementations differ.
+The current Qt UI does not write settings to the mouse automatically. Editing values or loading a profile updates the app's saved configuration only; the user must click **Apply Settings** to send the full configuration, including the default button mapping. Every click sends all four configuration Feature Reports, even when their values have not changed. Writes are paced by at least 150 ms and are considered successful only after a matching firmware acknowledgement. If an acknowledgement times out, the same report is retried up to two times before the operation fails. This behavior is shared by Linux, Windows, and macOS; their HID transport implementations differ. The macOS receiver test confirmed successful acknowledgements, with one polling-rate report recovered by retries.
 
 ---
 
@@ -301,7 +301,7 @@ The notification format is a protocol finding, not a guarantee that the current 
 
 ## 9. Results in the Original Linux Implementation
 
-This table summarizes the original Linux implementation, not feature parity across the current Linux and Windows backends.
+This table summarizes the original Linux implementation, not feature parity across the current Linux, Windows, and macOS backends. The macOS backend has been hardware-tested on Sequoia with the 2.4 GHz receiver and wired mode; Ventura has not been validated.
 
 | Feature | Original State (`hook.cpp`) | Post-Reverse Engineering State |
 |---|---|---|

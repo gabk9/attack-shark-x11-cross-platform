@@ -2,6 +2,24 @@
 
 Notable changes to Attack Shark X11 Cross-Platform are recorded here.
 
+## 1.1.0 - 2027-01-01
+
+### Added
+
+- Native macOS IOKit HID backend, hardware-tested on Sequoia with the 2.4 GHz receiver and wired mode. Intermittent report acknowledgements were recovered by the existing retry logic.
+- macOS app-bundle and DMG release packaging, using the bundled macOS application icon.
+- OS-qualified, version-free release artifact names for Linux, Windows, and macOS.
+
+### Changed
+
+- macOS normal builds now produce the extensionless executable in `build/`; packaging outputs are generated separately under `dist/macos/`.
+- macOS menu-bar behavior now restores the window only through the **Show** action.
+- macOS auto-start now uses a per-user LaunchAgent instead of the Linux `.desktop` autostart format.
+
+### Removed
+
+- FreeBSD support is no longer planned.
+
 ## 1.0.2 - 2026-12-08
 
 ### Changed

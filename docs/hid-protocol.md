@@ -15,7 +15,7 @@ This document records observed USB HID reports for the **Attack Shark X11** (Bek
   * Configuration: USB Feature Reports sent to the vendor configuration interface.
   * Notifications: Interrupt Input Reports received from that interface.
 
-The report formats documented here apply to wired USB and the 2.4 GHz USB receiver. Bluetooth LE uses a separate GATT transport; its configuration command format is not established here. On Linux, the original backend accesses the interface through hidraw; Windows uses its native HID backend.
+The report formats documented here apply to wired USB and the 2.4 GHz USB receiver. Bluetooth LE uses a separate GATT transport; its configuration command format is not established here. Linux accesses the interface through hidraw, Windows uses its native HID backend, and macOS uses IOKit. When macOS does not expose the USB interface number, the backend identifies the X11 configuration collection by its Feature Report capacity and required input-report size. The macOS backend has been tested on Sequoia with the 2.4 GHz receiver and wired mode; Ventura has not been validated.
 
 ---
 
@@ -23,7 +23,7 @@ The report formats documented here apply to wired USB and the 2.4 GHz USB receiv
 
 ### 2.1 Report `0x04`: Sensor and DPI Profile Configuration (56-byte payload)
 
-The application builds a 56-byte payload to configure the DPI stages, active stage, and sensor options. On Windows, the payload is zero-padded to the Feature Report length advertised by the HID collection before it is sent; on Linux, the 56-byte payload is sent directly.
+The application builds a 56-byte payload to configure the DPI stages, active stage, and sensor options. On Windows and macOS, the payload is zero-padded to the Feature Report length advertised by the HID collection before it is sent; on Linux, the 56-byte payload is sent directly. Acknowledged, padded writes have been verified on macOS Sequoia with the 2.4 GHz receiver.
 
 ```
 Byte 00: 0x04              (Report ID)
@@ -54,7 +54,7 @@ Byte 50..51: Checksum 16   (Big-Endian 16-bit sum of bytes 3..49 inclusive)
 Byte 52..55: 0x00 ...      (Zero padding in the generated payload)
 ```
 
-The payload layout above is implemented in [`buildDpiAndSensorReport`](../src/device/attackshark_device.cpp). Windows may add further zero padding to match the collection's advertised report length.
+The payload layout above is implemented in [`buildDpiAndSensorReport`](../src/device/attackshark_device.cpp). Windows and macOS may add further zero padding to match the collection's advertised report length; padded macOS writes were acknowledged during Sequoia receiver testing.
 
 #### 16-bit Big-Endian Checksum Calculation:
 ```c
@@ -123,7 +123,7 @@ packet[12] = sum & 0xFF;        // LSB
 
 ### 2.3 Report `0x06`: Polling Rate (9-byte payload)
 
-Sent to set the USB sampling frequency. As with report `0x04`, Windows pads the payload to the HID collection's advertised Feature Report length; Linux sends these nine bytes.
+Sent to set the USB sampling frequency. As with report `0x04`, Windows and macOS pad the payload to the HID collection's advertised Feature Report length; Linux sends these nine bytes. The macOS receiver test succeeded after the report's missing acknowledgment was recovered by the existing retry logic.
 
 ```
 Byte 00..02: 0x06, 0x09, 0x01
@@ -152,7 +152,7 @@ Default actions are left click (`0x02`), right click (`0x03`), middle click (`0x
 
 ## 3. Asynchronous Input Reports (Mouse $\rightarrow$ Host)
 
-Received asynchronously from the device's vendor configuration interface. On Linux, the original backend reads these reports from the corresponding `/dev/hidrawX` descriptor.
+Received asynchronously from the device's vendor configuration interface. Linux reads these reports from the corresponding `/dev/hidrawX` descriptor; macOS registers an IOKit input-report callback on the matched HID interface.
 
 ### 3.1 ACK Response to Host Commands
 ```
