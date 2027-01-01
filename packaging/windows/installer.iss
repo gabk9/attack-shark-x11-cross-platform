@@ -1,7 +1,3 @@
-#ifndef AppVersion
-  #define AppVersion "1.0.2"
-#endif
-
 #define AppName "Attack Shark X11"
 #define AppPublisher "Attack Shark X11 Cross-Platform contributors"
 #define RepoRoot AddBackslash(SourcePath) + "..\.."
@@ -9,6 +5,7 @@
 [Setup]
 AppId={{E0E2F657-5D52-4E1D-9F89-5AC12E19321E}
 AppName={#AppName}
+AppVerName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/gabk9/attack-shark-x11-cross-platform
