@@ -10,6 +10,7 @@ if((CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Darw
 endif()
 
 project(attack-shark-x11-cross-platform
+    VERSION 1.1.0
     LANGUAGES CXX
 )
 
@@ -243,7 +244,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 
     set(CPACK_DEBIAN_FILE_NAME
-        "attack-shark-x11-${CPACK_DEBIAN_PACKAGE_ARCHITECTURE}.deb"
+        "attack-shark-x11-${CMAKE_SYSTEM_PROCESSOR}.deb"
     )
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     set(CPACK_GENERATOR "DEB")
