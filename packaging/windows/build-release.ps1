@@ -162,7 +162,7 @@ New-Item -ItemType Directory -Path $licenseTarget | Out-Null
 Copy-Item -Path (Join-Path $licenseSource "*") -Destination $licenseTarget -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "THIRD_PARTY_NOTICES.txt") -Destination $portableDir
 
-$portableArchive = Join-Path $distDir "attack-shark-x11-windows-portable.zip"
+$portableArchive = Join-Path $distDir "attack-shark-x11-x86_64-portable.zip"
 if (Test-Path -LiteralPath $portableArchive) {
     Remove-Item -LiteralPath $portableArchive -Force
 }
@@ -179,4 +179,4 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Output "Portable app folder: $portableDir"
 Write-Output "Portable archive:    $portableArchive"
-Write-Output "Installer:           $(Join-Path $distDir "attack-shark-x11-windows-installer.exe")"
+Write-Output "Installer:           $(Join-Path $distDir "attack-shark-x11-x86_64-installer.exe")"

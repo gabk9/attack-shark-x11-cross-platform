@@ -66,7 +66,7 @@ cpack --config build/linux-deb/CPackConfig.cmake -G DEB
 ```
 
 The package is written to `dist/linux/`. Debian/Ubuntu users can install the
-`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-linux.deb`.
+`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-x86_64.deb`.
 The package installs the desktop launcher, application icon, and udev rules.
 
 **Create an Arch package:**
@@ -81,9 +81,13 @@ mkdir -p "$repo_root/dist/linux" "$build_dir"
 cp "$repo_root/packaging/linux/arch/PKGBUILD" "$build_dir/PKGBUILD"
 cd "$build_dir"
 PKGDEST="$repo_root/dist/linux" makepkg --syncdeps --cleanbuild --force
+arch_pkg="$(find "$repo_root/dist/linux" -maxdepth 1 -type f -name 'attack-shark-x11-git-*-x86_64.pkg.tar.zst' -print -quit)"
+[[ -n "$arch_pkg" ]] || { printf 'Built Arch package not found\n' >&2; exit 1; }
+mv -f "$arch_pkg" "$repo_root/dist/linux/attack-shark-x11-x86_64.pkg.tar.zst"
 ```
 
-This places the built `attack-shark-x11-git` package in `dist/linux/`.
+This places the built package as
+`attack-shark-x11-x86_64.pkg.tar.zst` in `dist/linux/`.
 `--force` allows rebuilding over an existing package with the same version.
 The package is built from the latest `main` branch. In WSL, the build directory
 is kept on the Linux filesystem to avoid cleanup issues when the repository is
@@ -131,9 +135,10 @@ To create the portable ZIP and per-user installer, install Inno Setup 6, make su
 .\packaging\windows\build-release.ps1
 ```
 
-The script writes the portable folder, `attack-shark-x11-windows-portable.zip`,
-and `attack-shark-x11-windows-installer.exe` under `dist\windows\`. These local
-build artifacts are not published automatically.
+The script writes the portable folder,
+`attack-shark-x11-x86_64-portable.zip`, and
+`attack-shark-x11-x86_64-installer.exe` under `dist\windows\`. These
+local build artifacts are not published automatically.
 
 ### macOS
 
@@ -169,11 +174,12 @@ With MacPorts Qt 6.10 installed, run:
 ./packaging/macos/build-release.sh
 ```
 
-The script builds the extensionless executable in `build/`, then creates
-`dist/macos/attack-shark-x11-macos.app` with
+The script builds the extensionless executable in `build/`, then creates an
+architecture-qualified app bundle such as
+`dist/macos/attack-shark-x11-x86_64.app` with
 `packaging/macos/icons/attack-shark-x11.icns`, runs `macdeployqt`, and writes
-`dist/macos/attack-shark-x11-macos.dmg`. Set `QT_ROOT` to another Qt prefix
-when Qt is not installed through MacPorts.
+the corresponding architecture-qualified DMG. Set `QT_ROOT` to another Qt
+prefix when Qt is not installed through MacPorts.
 
 ## Documentation
 

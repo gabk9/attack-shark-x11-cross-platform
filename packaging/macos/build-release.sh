@@ -9,9 +9,19 @@ macdeployqt="${MACDEPLOYQT:-$qt_root/bin/macdeployqt}"
 build_dir="${BUILD_DIR:-$repo_root/build}"
 dist_dir="${DIST_DIR:-$repo_root/dist/macos}"
 deployment_target="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
-app="$dist_dir/attack-shark-x11-macos.app"
 binary="$build_dir/attack-shark-x11"
 icon="$repo_root/packaging/macos/icons/attack-shark-x11.icns"
+case "$(uname -m)" in
+    x86_64|arm64)
+        macos_arch="$(uname -m)"
+        ;;
+    *)
+        printf 'Unsupported macOS architecture: %s\n' "$(uname -m)" >&2
+        exit 1
+        ;;
+esac
+app_path="$dist_dir/attack-shark-x11-${macos_arch}.app"
+dmg_path="$dist_dir/attack-shark-x11-${macos_arch}.dmg"
 
 for tool in "$qt_cmake" "$macdeployqt"; do
     if [[ ! -x "$tool" ]]; then
@@ -30,14 +40,14 @@ if [[ ! -f "$binary" ]]; then
     exit 1
 fi
 
-rm -rf "$app"
-rm -f "$dist_dir/attack-shark-x11-macos.dmg"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/attack-shark-x11"
-cp "$icon" "$app/Contents/Resources/attack-shark-x11.icns"
-chmod +x "$app/Contents/MacOS/attack-shark-x11"
+rm -rf "$app_path"
+rm -f "$dmg_path"
+mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources"
+cp "$binary" "$app_path/Contents/MacOS/attack-shark-x11"
+cp "$icon" "$app_path/Contents/Resources/attack-shark-x11.icns"
+chmod +x "$app_path/Contents/MacOS/attack-shark-x11"
 
-cat > "$app/Contents/Info.plist" <<'EOF'
+cat > "$app_path/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -62,19 +72,19 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-"$macdeployqt" "$app" -always-overwrite
+"$macdeployqt" "$app_path" -always-overwrite
 
 hdiutil create \
     -volname "Attack Shark X11" \
-    -srcfolder "$app" \
+    -srcfolder "$app_path" \
     -ov \
     -format UDZO \
-    "$dist_dir/attack-shark-x11-macos.dmg"
+    "$dmg_path"
 
-if [[ ! -f "$dist_dir/attack-shark-x11-macos.dmg" ]]; then
+if [[ ! -f "$dmg_path" ]]; then
     printf 'hdiutil did not produce the expected DMG: %s\n' \
-        "$dist_dir/attack-shark-x11-macos.dmg" >&2
+        "$dmg_path" >&2
     exit 1
 fi
 
-printf 'macOS DMG written to %s\n' "$dist_dir/attack-shark-x11-macos.dmg"
+printf 'macOS DMG written to %s\n' "$dmg_path"
