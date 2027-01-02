@@ -158,10 +158,6 @@ void atsx11::setupTrayIcon()
     m_trayIcon = new QSystemTrayIcon(QIcon(QStringLiteral(":/images/assets/ats-icon-white.png")), this);
     m_trayIcon->setToolTip(QStringLiteral("Attack Shark X11"));
     m_trayIcon->setContextMenu(menu);
-    connect(m_trayIcon, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger)
-            showFromTray();
-    });
     updateTrayVisibility();
 }
 
