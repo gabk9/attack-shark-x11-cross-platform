@@ -66,7 +66,7 @@ cpack --config build/linux-deb/CPackConfig.cmake -G DEB
 ```
 
 The package is written to `dist/linux/`. Debian/Ubuntu users can install the
-`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-cross-platform_*_amd64.deb`.
+`.deb` with `sudo apt install ./dist/linux/attack-shark-x11-linux.deb`.
 The package installs the desktop launcher, application icon, and udev rules.
 
 **Create an Arch package:**
@@ -131,7 +131,9 @@ To create the portable ZIP and per-user installer, install Inno Setup 6, make su
 .\packaging\windows\build-release.ps1
 ```
 
-The script writes the portable folder, ZIP, and installer under `dist\windows\`. These local build artifacts are not published automatically.
+The script writes the portable folder, `attack-shark-x11-windows-portable.zip`,
+and `attack-shark-x11-windows-installer.exe` under `dist\windows\`. These local
+build artifacts are not published automatically.
 
 ### macOS
 
@@ -158,6 +160,20 @@ If Qt is installed somewhere other than MacPorts, use that installation's
 uses CMake; `qmake` is not the project build command. The deployment target is
 macOS 13 (Ventura), but the macOS backend has only been hardware-tested on
 Sequoia, so Ventura compatibility has not been validated.
+
+**Create a macOS DMG:**
+
+With MacPorts Qt 6.10 installed, run:
+
+```sh
+./packaging/macos/build-release.sh
+```
+
+The script builds the extensionless executable in `build/`, then creates
+`dist/macos/attack-shark-x11-macos.app` with
+`packaging/macos/icons/attack-shark-x11.icns`, runs `macdeployqt`, and writes
+`dist/macos/attack-shark-x11-macos.dmg`. Set `QT_ROOT` to another Qt prefix
+when Qt is not installed through MacPorts.
 
 ## Documentation
 

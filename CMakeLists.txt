@@ -243,7 +243,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "libc6, libqt${QT_VERSION_MAJOR}widgets${QT_VERSION_MAJOR}, libqt${QT_VERSION_MAJOR}dbus${QT_VERSION_MAJOR}"
     )
 
-    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+    set(CPACK_DEBIAN_FILE_NAME "attack-shark-x11-linux.deb")
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     set(CPACK_GENERATOR "DEB")
     set(CPACK_PACKAGE_DIRECTORY "${PROJECT_SOURCE_DIR}/dist/linux")

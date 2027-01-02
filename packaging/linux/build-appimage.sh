@@ -31,12 +31,6 @@ cmake -S "$repo_root" -B "$build_dir" \
     -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build "$build_dir" --parallel
 
-version="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$build_dir/CMakeCache.txt" | head -n 1)"
-if [[ -z "$version" ]]; then
-    printf 'Could not determine project version from CMake cache\n' >&2
-    exit 1
-fi
-
 qt_version_major=""
 for major in 6 5; do
     if grep -q "^Qt${major}_DIR:" "$build_dir/CMakeCache.txt"; then
@@ -104,7 +98,7 @@ NO_STRIP=1 APPIMAGE_EXTRACT_AND_RUN=1 "$qt_plugin_command" \
     --appdir "$appdir"
 
 mkdir -p "$dist_dir"
-appimage_path="$dist_dir/attack-shark-x11-${version}-${appimage_arch}.AppImage"
+appimage_path="$dist_dir/attack-shark-x11-linux.AppImage"
 ARCH="$appimage_arch" APPIMAGE_EXTRACT_AND_RUN=1 \
     "$appimagetool_command" "$appdir" "$appimage_path"
 install -Dm644 "$repo_root/packaging/linux/70-attackshark.rules" \
